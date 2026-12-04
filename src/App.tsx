@@ -73,7 +73,8 @@ import {
   Info,
   Sprout,
   BookOpen,
-  Sparkles
+  Sparkles,
+  RotateCcw
 } from 'lucide-react';
 
 // --- Firebase Configuration & Initialization ---
@@ -1547,6 +1548,8 @@ function Dashboard({ user, teacherId, onLogout }) {
   const [historyStudent, setHistoryStudent] = useState<any>(null);
   const [historyGroupId, setHistoryGroupId] = useState<number | null>(null);
   const [selectedScoreStudent, setSelectedScoreStudent] = useState<any>(null);
+  const [lastAction, setLastAction] = useState<any>(null);
+  const [undoingAction, setUndoingAction] = useState(false);
   const [honorFontScale, setHonorFontScale] = useState(() => {
     const stored = Number(readLocal(`honor_font_scale_${teacherId}`));
     return Number.isFinite(stored) && stored >= 0.8 && stored <= 1.6 ? stored : 1;
@@ -1762,6 +1765,7 @@ function Dashboard({ user, teacherId, onLogout }) {
   const handleClassChange = (e) => {
     const newId = e.target.value;
     setSelectedClassId(newId);
+    setLastAction(null);
     writeLocal(`last_selected_class_${teacherId}`, newId);
   };
 
@@ -2210,9 +2214,24 @@ function Dashboard({ user, teacherId, onLogout }) {
     }
   };
 
-  const updatePoints = useCallback(async (student, change, reason, isRedemption = false) => {
+  const updatePoints = useCallback(async (student, change, reason, isRedemption = false, adjustMode: 'both' | 'available' | 'performance' = 'both') => {
     try {
-      const finalReason = reason || (isRedemption ? '兌獎' : change > 0 ? '加分' : '扣分');
+      const effectiveMode = isRedemption ? 'available' : adjustMode;
+      const historyType = isRedemption
+        ? '兌獎'
+        : effectiveMode === 'available'
+          ? '僅調整可用分數'
+          : effectiveMode === 'performance'
+            ? '僅調整累積分數'
+            : '學生加扣分';
+      const defaultReason = isRedemption
+        ? '兌獎'
+        : effectiveMode === 'available'
+          ? '僅調整可用分數'
+          : effectiveMode === 'performance'
+            ? '僅調整累積分數'
+            : change > 0 ? '加分' : '扣分';
+      const finalReason = reason || defaultReason;
       const studentRef = doc(db, 'artifacts', appId, 'public', 'data', 'student_points', student.id);
       const historyRef = doc(collection(db, 'artifacts', appId, 'public', 'data', 'point_history'));
       await runTransaction(db, async transaction => {
@@ -2221,30 +2240,158 @@ function Dashboard({ user, teacherId, onLogout }) {
         const current = snapshot.data();
         const availablePoints = pointValue(current.points);
         const performancePoints = performanceBasePointsFor(current);
+        const totalAvailable = availablePoints + groupContribution(current, groupPoints, groupPointDivisor, includeGroupPointsInIndividualTotal);
+        if (isRedemption && totalAvailable + change < 0) {
+          throw new Error('INSUFFICIENT_POINTS');
+        }
+        const nextPoints = effectiveMode === 'performance' ? availablePoints : availablePoints + change;
+        const nextPerformance = effectiveMode === 'available' ? performancePoints : performancePoints + change;
         transaction.update(studentRef, {
-          // 兌獎只扣除可兌換點數；其他個人加扣分才同步影響累積表現。
-          points: availablePoints + change,
-          performancePoints: isRedemption ? performancePoints : performancePoints + change,
+          points: nextPoints,
+          performancePoints: nextPerformance,
           lastReason: finalReason,
           lastUpdate: serverTimestamp()
         });
         transaction.set(historyRef, {
           classId: selectedClassId, studentId: student.id, teacherId, change, reason: finalReason,
-          groupId: student.groupId ?? null, type: isRedemption ? '兌獎' : '學生加扣分', eventId: historyRef.id, createdAt: serverTimestamp()
+          groupId: student.groupId ?? null, type: historyType, eventId: historyRef.id, createdAt: serverTimestamp()
         });
       });
       sendScoreLog([{
-        type: isRedemption ? '兌獎' : '學生加扣分', studentId: student.id, studentNumber: student.studentNumber || '',
+        type: historyType, studentId: student.id, studentNumber: student.studentNumber || '',
         studentName: student.name, change, reason: finalReason, groupId: student.groupId ?? ''
       }]);
+      setLastAction({
+        id: historyRef.id,
+        kind: 'student',
+        classId: selectedClassId,
+        studentId: student.id,
+        studentName: student.name,
+        change,
+        type: historyType,
+        historyId: historyRef.id,
+        label: `${student.name} ${finalReason} (${change > 0 ? `+${change}` : change})`
+      });
+      notify(`${student.name}：${finalReason} ${change > 0 ? `+${change}` : change} 分`);
       return true;
-    } catch (err) {
+    } catch (err: any) {
       console.error(err);
+      if (err?.message === 'INSUFFICIENT_POINTS') {
+        notify('可兌換點數不足，無法兌獎', 'error');
+        return false;
+      }
       if (reportQuotaError(err)) return false;
       notify('更新分數失敗', 'error');
       return false;
     }
-  }, [notify, selectedClassId, sendScoreLog, teacherId]);
+  }, [groupPointDivisor, groupPoints, includeGroupPointsInIndividualTotal, notify, reportQuotaError, selectedClassId, sendScoreLog, teacherId]);
+
+  const revertStudentHistoryEntry = useCallback(async (studentId, entry) => {
+    const change = Number(entry?.change || 0);
+    if (!studentId || !entry?.id || !Number.isFinite(change)) return false;
+    const studentRef = doc(db, 'artifacts', appId, 'public', 'data', 'student_points', studentId);
+    const historyRef = doc(db, 'artifacts', appId, 'public', 'data', 'point_history', entry.id);
+    await runTransaction(db, async transaction => {
+      const [studentSnap, historySnap] = await Promise.all([
+        transaction.get(studentRef),
+        transaction.get(historyRef),
+      ]);
+      if (!historySnap.exists()) throw new Error('ALREADY_REVERTED');
+      if (!studentSnap.exists()) throw new Error('找不到學生資料');
+      const current = studentSnap.data();
+      const availablePoints = pointValue(current.points);
+      const performancePoints = performanceBasePointsFor(current);
+      const entryType = entry.type || '學生加扣分';
+      const onlyAvailable = entryType === '兌獎' || entryType === '僅調整可用分數';
+      const onlyPerformance = entryType === '僅調整累積分數';
+      transaction.update(studentRef, {
+        points: onlyPerformance ? availablePoints : availablePoints - change,
+        performancePoints: onlyAvailable ? performancePoints : performancePoints - change,
+        lastReason: `撤銷：${entry.reason || entryType}`,
+        lastUpdate: serverTimestamp()
+      });
+      transaction.delete(historyRef);
+    });
+    return true;
+  }, []);
+
+  const handleRevertStudentEntry = useCallback((student, entry) => {
+    askConfirm(
+      '撤銷加扣分紀錄',
+      `確定要撤銷「${student.name}」的這筆紀錄嗎？\n項目：${entry.reason || '未填寫原因'}（${entry.change > 0 ? `+${entry.change}` : entry.change} 分）\n撤銷後將還原對應分數並移除此筆紀錄。`,
+      async () => {
+        try {
+          await revertStudentHistoryEntry(student.id, entry);
+          setLastAction(current => current?.historyId === entry.id ? null : current);
+          notify(`已撤銷 ${student.name} 的「${entry.reason || '紀錄'}」`);
+        } catch (err: any) {
+          console.error(err);
+          if (err?.message === 'ALREADY_REVERTED') {
+            notify('這筆紀錄已被撤銷', 'info');
+            return;
+          }
+          if (reportQuotaError(err)) return;
+          notify('撤銷失敗，請稍後再試', 'error');
+        }
+      },
+      true
+    );
+  }, [askConfirm, notify, reportQuotaError, revertStudentHistoryEntry]);
+
+  const handleUndoLastAction = useCallback(async () => {
+    if (!lastAction || undoingAction) return;
+    setUndoingAction(true);
+    try {
+      if (lastAction.kind === 'student') {
+        await revertStudentHistoryEntry(lastAction.studentId, {
+          id: lastAction.historyId,
+          change: lastAction.change,
+          type: lastAction.type,
+          reason: lastAction.label
+        });
+      } else if (lastAction.kind === 'batch') {
+        for (let start = 0; start < lastAction.items.length; start += 225) {
+          const batch = writeBatch(db);
+          lastAction.items.slice(start, start + 225).forEach(item => {
+            const studentRef = doc(db, 'artifacts', appId, 'public', 'data', 'student_points', item.studentId);
+            const historyRef = doc(db, 'artifacts', appId, 'public', 'data', 'point_history', item.historyId);
+            batch.update(studentRef, {
+              points: increment(-lastAction.points),
+              performancePoints: increment(-lastAction.points),
+              lastReason: '復原多人加扣分',
+              lastUpdate: serverTimestamp()
+            });
+            batch.delete(historyRef);
+          });
+          await batch.commit();
+        }
+      } else if (lastAction.kind === 'group') {
+        await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'group_points', `${lastAction.classId}_${lastAction.groupId}`), {
+          classId: lastAction.classId, groupId: lastAction.groupId, points: increment(-lastAction.amount), updatedAt: serverTimestamp()
+        }, { merge: true });
+        for (let start = 0; start < lastAction.historyIds.length; start += MAX_BATCH_WRITES) {
+          const batch = writeBatch(db);
+          lastAction.historyIds.slice(start, start + MAX_BATCH_WRITES).forEach(historyId => {
+            batch.delete(doc(db, 'artifacts', appId, 'public', 'data', 'point_history', historyId));
+          });
+          await batch.commit();
+        }
+      }
+      setLastAction(null);
+      notify('已復原上一步操作');
+    } catch (err: any) {
+      console.error(err);
+      if (err?.message === 'ALREADY_REVERTED') {
+        setLastAction(null);
+        notify('該筆紀錄已被撤銷', 'info');
+        return;
+      }
+      if (reportQuotaError(err)) return;
+      notify('復原失敗，請稍後再試', 'error');
+    } finally {
+      setUndoingAction(false);
+    }
+  }, [lastAction, notify, reportQuotaError, revertStudentHistoryEntry, undoingAction]);
 
   const handleBatchPointsUpdate = async (points, reason, targetStudentIds: string[]) => {
     const selectedStudents = students.filter(student => targetStudentIds.includes(student.id));
@@ -2253,6 +2400,7 @@ function Dashboard({ user, teacherId, onLogout }) {
     }
     const finalReason = reason || (points > 0 ? '多人加分' : '多人扣分');
     const eventId = doc(collection(db, 'artifacts', appId, 'public', 'data', 'point_history')).id;
+    const undoItems: Array<{ studentId: string; historyId: string }> = [];
     try {
       // 每位學生會同時更新分數和建立一筆歷程，故每批最多 225 位。
       for (let start = 0; start < selectedStudents.length; start += 225) {
@@ -2269,6 +2417,7 @@ function Dashboard({ user, teacherId, onLogout }) {
             lastUpdate: serverTimestamp()
           });
           const historyRef = doc(collection(db, 'artifacts', appId, 'public', 'data', 'point_history'));
+          undoItems.push({ studentId: student.id, historyId: historyRef.id });
           batch.set(historyRef, {
             classId: selectedClassId, studentId: student.id, teacherId, change: points,
             reason: finalReason, groupId: student.groupId ?? null,
@@ -2277,6 +2426,14 @@ function Dashboard({ user, teacherId, onLogout }) {
         });
         await batch.commit();
       }
+      setLastAction({
+        id: eventId,
+        kind: 'batch',
+        classId: selectedClassId,
+        points,
+        items: undoItems,
+        label: `多人${points > 0 ? `+${points}` : points} 分（${selectedStudents.length} 人）`
+      });
       setShowBatchActionModal(false);
       notify(`${selectedStudents.length} 位學生已${points > 0 ? `加 ${points}` : `扣 ${Math.abs(points)}`} 分！`);
     } catch (err) { 
@@ -2377,6 +2534,7 @@ function Dashboard({ user, teacherId, onLogout }) {
     }
     const finalReason = reason || (amount > 0 ? `第${groupId}組加分` : `第${groupId}組扣分`);
     const eventId = doc(collection(db, 'artifacts', appId, 'public', 'data', 'point_history')).id;
+    const historyIds: string[] = [];
     try {
       await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'group_points', `${selectedClassId}_${groupId}`), {
         classId: selectedClassId, groupId, points: increment(amount), updatedAt: serverTimestamp()
@@ -2385,6 +2543,7 @@ function Dashboard({ user, teacherId, onLogout }) {
         const batch = writeBatch(db);
         groupMembers.slice(start, start + 225).forEach(s => {
           const historyRef = doc(collection(db, 'artifacts', appId, 'public', 'data', 'point_history'));
+          historyIds.push(historyRef.id);
           batch.set(historyRef, {
             classId: selectedClassId, studentId: s.id, teacherId, change: amount,
             reason: finalReason, groupId, type: '小組加扣分', eventId, createdAt: serverTimestamp()
@@ -2396,6 +2555,15 @@ function Dashboard({ user, teacherId, onLogout }) {
         type: '小組加扣分', studentId: student.id, studentNumber: student.studentNumber || '',
         studentName: student.name, change: amount, reason: finalReason, groupId
       })));
+      setLastAction({
+        id: eventId,
+        kind: 'group',
+        classId: selectedClassId,
+        groupId,
+        amount,
+        historyIds,
+        label: `第 ${groupId} 組 ${amount > 0 ? `+${amount}` : amount} 分`
+      });
       notify(`第 ${groupId} 組已${amount > 0 ? `+${amount}` : amount} 分；個人總積分會依 N 自動換算。`);
     } catch (err) {
       console.error(err);
@@ -2850,8 +3018,34 @@ function Dashboard({ user, teacherId, onLogout }) {
         <StudentHistoryModal
           student={historyStudent}
           classId={selectedClassId}
+          onRevertEntry={(entry) => handleRevertStudentEntry(historyStudent, entry)}
           onClose={() => setHistoryStudent(null)}
         />
+      )}
+
+      {lastAction && lastAction.classId === selectedClassId && (
+        <div className="fixed bottom-6 left-6 z-[95] flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50/95 px-3.5 py-2.5 text-sm font-medium text-amber-950 shadow-lg backdrop-blur-sm animate-fade-in-up">
+          <span className="max-w-[14rem] truncate text-xs font-bold text-amber-900 sm:max-w-xs" title={lastAction.label}>
+            剛剛：{lastAction.label}
+          </span>
+          <button
+            type="button"
+            disabled={undoingAction}
+            onClick={handleUndoLastAction}
+            className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-amber-600 px-2.5 py-1 text-xs font-bold text-white transition hover:bg-amber-700 disabled:opacity-50"
+          >
+            {undoingAction ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
+            <span>復原上一步</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setLastAction(null)}
+            className="rounded-full p-1 text-amber-700 hover:bg-amber-200/70 hover:text-amber-950"
+            aria-label="關閉復原提示"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
       )}
 
       {historyGroupId !== null && (
@@ -4390,7 +4584,7 @@ function GroupHistoryModal({ groupId, classId, onClose }) {
 }
 
 // --- 學生個人加扣分歷程 ---
-function StudentHistoryModal({ student, classId, onClose }) {
+function StudentHistoryModal({ student, classId, onRevertEntry, onClose }) {
   const [entries, setEntries] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -4439,17 +4633,31 @@ function StudentHistoryModal({ student, classId, onClose }) {
             <p className="py-10 text-center text-slate-400 text-sm">目前尚無可查詢的加扣分紀錄</p>
           ) : (
             <div className="space-y-2">
-              {entries.map(entry => (
-                <div key={entry.id} className="border border-slate-100 rounded-lg p-3 flex items-center gap-3">
-                  <span className={`shrink-0 font-black text-lg ${entry.change >= 0 ? 'text-indigo-600' : 'text-red-500'}`}>
-                    {entry.change > 0 ? `+${entry.change}` : entry.change}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium text-slate-700 truncate">{entry.reason || '未填寫原因'}</p>
-                    <p className="text-xs text-slate-400 mt-1">{formatTime(entry.createdAt)}{entry.type ? ` · ${entry.type}` : ''}</p>
+              {entries.map(entry => {
+                const canRevert = Boolean(onRevertEntry) && entry.type !== '小組加扣分';
+                return (
+                  <div key={entry.id} className="border border-slate-100 rounded-lg p-3 flex items-center gap-3">
+                    <span className={`shrink-0 font-black text-lg ${entry.change >= 0 ? 'text-indigo-600' : 'text-red-500'}`}>
+                      {entry.change > 0 ? `+${entry.change}` : entry.change}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-medium text-slate-700 truncate">{entry.reason || '未填寫原因'}</p>
+                      <p className="text-xs text-slate-400 mt-1">{formatTime(entry.createdAt)}{entry.type ? ` · ${entry.type}` : ''}</p>
+                    </div>
+                    {canRevert && (
+                      <button
+                        type="button"
+                        onClick={() => onRevertEntry(entry)}
+                        className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2 py-1 text-xs font-bold text-amber-800 hover:bg-amber-100 transition"
+                        title="撤銷此筆紀錄並還原分數"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>撤銷</span>
+                      </button>
+                    )}
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -4463,14 +4671,20 @@ function SharedScorePanel({ student, presets, onUpdatePoints, onClear }) {
   const [customOpen, setCustomOpen] = useState(false);
   const [customPoints, setCustomPoints] = useState('');
   const [customReason, setCustomReason] = useState('');
+  const [customMode, setCustomMode] = useState<'both' | 'available' | 'performance'>('both');
   const [updating, setUpdating] = useState(false);
 
-  const applyScore = async (points, reason, isRedemption = false) => {
+  const currentAvailable = pointValue(student?.availablePoints ?? student?.points);
+
+  const applyScore = async (points, reason, isRedemption = false, adjustMode: 'both' | 'available' | 'performance' = 'both') => {
     if (!student || updating) return;
     setUpdating(true);
     try {
-      const success = await onUpdatePoints(student, points, reason, isRedemption);
-      if (success) setCustomOpen(false);
+      const success = await onUpdatePoints(student, points, reason, isRedemption, adjustMode);
+      if (success) {
+        setCustomOpen(false);
+        onClear?.();
+      }
     } finally { setUpdating(false); }
   };
 
@@ -4478,9 +4692,15 @@ function SharedScorePanel({ student, presets, onUpdatePoints, onClear }) {
     event.preventDefault();
     const points = Number(customPoints);
     if (!Number.isFinite(points) || points === 0) return;
-    await applyScore(points, customReason.trim() || '手動調整');
+    const defaultReason = customMode === 'available'
+      ? '僅調整可用分數'
+      : customMode === 'performance'
+        ? '僅調整累積分數'
+        : '手動調整';
+    await applyScore(points, customReason.trim() || defaultReason, false, customMode);
     setCustomPoints('');
     setCustomReason('');
+    setCustomMode('both');
   };
 
   return (
@@ -4489,17 +4709,60 @@ function SharedScorePanel({ student, presets, onUpdatePoints, onClear }) {
         <div className="h-20 rounded-lg border border-indigo-200 bg-indigo-50 p-1.5 text-center flex flex-col items-center justify-center">
           <p className="text-[11px] text-indigo-500">共同加扣分</p>
           <p className="font-bold text-indigo-800 text-sm truncate w-full">{student ? `${student.studentNumber || '未編號'} ${student.name}` : '請先點選學生'}</p>
-          {student && <p className="mt-0.5 text-[11px] font-bold text-indigo-700">可兌換 {formatPoints(student.availablePoints ?? student.points)}／累積 {formatPoints(student.performanceTotal ?? performanceBasePointsFor(student))}</p>}
+          {student && <p className="mt-0.5 text-[11px] font-bold text-indigo-700">可兌換 {formatPoints(currentAvailable)}／累積 {formatPoints(student.performanceTotal ?? performanceBasePointsFor(student))}</p>}
           {student && <button onClick={onClear} className="mt-1 text-[11px] text-indigo-600 hover:text-indigo-900 hover:underline">取消選取</button>}
         </div>
-        {presets.map(preset => (
-          <button key={preset.id} disabled={!student || updating} onClick={() => applyScore(preset.value, preset.isRedemption ? `兌獎：${preset.label}` : preset.label, Boolean(preset.isRedemption))} className={`h-20 rounded-lg border px-1 text-center text-sm font-bold transition disabled:opacity-40 disabled:cursor-not-allowed ${preset.isRedemption ? 'border-amber-200 text-amber-800 bg-amber-50 hover:bg-amber-100' : preset.value > 0 ? 'border-blue-200 text-blue-700 bg-blue-50 hover:bg-blue-100' : 'border-pink-200 text-pink-700 bg-pink-50 hover:bg-pink-100'}`}>
-            <span className="block text-base leading-none">{preset.isRedemption ? `兌 −${Math.abs(preset.value)}` : preset.value > 0 ? `+${preset.value}` : preset.value}</span><span className="block mt-1 truncate">{preset.label}</span>
-          </button>
-        ))}
+        {presets.map(preset => {
+          const isRedeem = Boolean(preset.isRedemption);
+          const needed = Math.abs(Number(preset.value));
+          const insufficient = Boolean(student) && isRedeem && currentAvailable < needed;
+          return (
+            <button
+              key={preset.id}
+              disabled={!student || updating || insufficient}
+              onClick={() => applyScore(preset.value, isRedeem ? `兌獎：${preset.label}` : preset.label, isRedeem, isRedeem ? 'available' : 'both')}
+              title={insufficient ? `可兌換點數不足（目前 ${formatPoints(currentAvailable)} 分，需要 ${needed} 分）` : undefined}
+              className={`h-20 rounded-lg border px-1 text-center text-sm font-bold transition disabled:opacity-40 disabled:cursor-not-allowed ${isRedeem ? 'border-amber-200 text-amber-800 bg-amber-50 hover:bg-amber-100' : preset.value > 0 ? 'border-blue-200 text-blue-700 bg-blue-50 hover:bg-blue-100' : 'border-pink-200 text-pink-700 bg-pink-50 hover:bg-pink-100'}`}
+            >
+              <span className="block text-base leading-none">{isRedeem ? `兌 −${needed}` : preset.value > 0 ? `+${preset.value}` : preset.value}</span>
+              <span className="block mt-1 truncate">{preset.label}</span>
+              {insufficient && <span className="block text-[10px] font-bold text-red-600 mt-0.5">點數不足</span>}
+            </button>
+          );
+        })}
         <button disabled={!student || updating} onClick={() => setCustomOpen(true)} className="h-20 rounded-lg border border-dashed border-slate-300 text-slate-600 text-sm font-bold hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed"><Edit3 className="w-4 h-4 inline mr-1" />自訂</button>
       </div>
-      {customOpen && student && <form onSubmit={submitCustom} className="mt-3 flex flex-col sm:flex-row gap-2 border-t pt-3"><input autoFocus required type="number" value={customPoints} onChange={event => setCustomPoints(event.target.value)} placeholder="分數，例如 5 或 -3" className="px-3 py-2 border rounded-lg sm:w-44" /><input value={customReason} onChange={event => setCustomReason(event.target.value)} placeholder="原因（選填）" className="px-3 py-2 border rounded-lg flex-1" /><button className="px-4 py-2 bg-indigo-600 text-white font-bold rounded-lg">確認</button><button type="button" onClick={() => setCustomOpen(false)} className="px-3 py-2 text-slate-600">取消</button></form>}
+      {customOpen && student && (
+        <form onSubmit={submitCustom} className="mt-3 space-y-2.5 border-t pt-3">
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <span className="font-bold text-slate-600 mr-1">調整範圍：</span>
+            {[
+              { id: 'both', label: '可用 + 累積（正常加扣分）' },
+              { id: 'available', label: '僅調整可用分數（不動累積）' },
+              { id: 'performance', label: '僅調整累積分數（不動可用）' },
+            ].map(option => (
+              <button
+                key={option.id}
+                type="button"
+                onClick={() => setCustomMode(option.id as 'both' | 'available' | 'performance')}
+                className={`rounded-lg border px-2.5 py-1 font-bold transition ${
+                  customMode === option.id
+                    ? 'border-indigo-500 bg-indigo-50 text-indigo-700'
+                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input autoFocus required type="number" value={customPoints} onChange={event => setCustomPoints(event.target.value)} placeholder="分數，例如 5 或 -3" className="px-3 py-2 border rounded-lg sm:w-44" />
+            <input value={customReason} onChange={event => setCustomReason(event.target.value)} placeholder="原因（選填）" className="px-3 py-2 border rounded-lg flex-1" />
+            <button disabled={updating} className="px-4 py-2 bg-indigo-600 text-white font-bold rounded-lg disabled:opacity-50">確認</button>
+            <button type="button" onClick={() => setCustomOpen(false)} className="px-3 py-2 text-slate-600">取消</button>
+          </div>
+        </form>
+      )}
     </section>
   );
 }
