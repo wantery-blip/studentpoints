@@ -2400,6 +2400,14 @@ function Dashboard({ user, teacherId, onLogout }) {
           });
           await batch.commit();
         }
+        const markerIds = lastAction.markerHistoryIds || [];
+        for (let start = 0; start < markerIds.length; start += MAX_BATCH_WRITES) {
+          const batch = writeBatch(db);
+          markerIds.slice(start, start + MAX_BATCH_WRITES).forEach(historyId => {
+            batch.delete(doc(db, 'artifacts', appId, 'public', 'data', 'point_history', historyId));
+          });
+          await batch.commit();
+        }
       }
       setLastAction(null);
       notify('已復原上一步操作');
@@ -2609,15 +2617,38 @@ function Dashboard({ user, teacherId, onLogout }) {
     const bonusByGroup = new Map(groupSnapshots.map(item => [item.groupId, item.bonus]));
     const eventId = doc(collection(db, 'artifacts', appId, 'public', 'data', 'point_history')).id;
     const memberSnapshots: Array<{ studentId: string; prevGroupId: number; bonus: number; historyId: string | null }> = [];
+    const markerHistoryIds: string[] = [];
 
     try {
+      const markerBatch = writeBatch(db);
+      let hasMarkerWrites = false;
       for (const groupItem of groupSnapshots) {
         if (groupItem.prevPoints !== 0) {
           await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'group_points', `${selectedClassId}_${groupItem.groupId}`), {
             classId: selectedClassId, groupId: groupItem.groupId, points: 0, updatedAt: serverTimestamp()
           }, { merge: true });
         }
+        const groupHasMembers = targetStudents.some(s => s.groupId === groupItem.groupId);
+        // 若該組無組員或入帳為 0 分，仍寫入一筆結算分隔標記，讓小組紀錄能區分本輪與舊紀錄。
+        if ((groupHasMembers && groupItem.bonus === 0) || (!groupHasMembers && groupItem.prevPoints !== 0)) {
+          const firstMemberId = targetStudents.find(s => s.groupId === groupItem.groupId)?.id || '';
+          const markerRef = doc(collection(db, 'artifacts', appId, 'public', 'data', 'point_history'));
+          markerHistoryIds.push(markerRef.id);
+          markerBatch.set(markerRef, {
+            classId: selectedClassId,
+            studentId: firstMemberId,
+            teacherId,
+            change: 0,
+            reason: `第 ${groupItem.groupId} 組小組結算`,
+            groupId: groupItem.groupId,
+            type: '小組結算',
+            eventId,
+            createdAt: serverTimestamp()
+          });
+          hasMarkerWrites = true;
+        }
       }
+      if (hasMarkerWrites) await markerBatch.commit();
       for (let start = 0; start < targetStudents.length; start += 225) {
         const batch = writeBatch(db);
         targetStudents.slice(start, start + 225).forEach(student => {
@@ -2671,6 +2702,7 @@ function Dashboard({ user, teacherId, onLogout }) {
         classId: selectedClassId,
         groups: groupSnapshots,
         members: memberSnapshots,
+        markerHistoryIds,
         label: `${singleLabel}（${targetStudents.length} 人）`
       });
       notify(`${singleLabel}完成！已將分數結算入個人並清空分組名單（可於左下角復原上一步）。`);
@@ -3534,10 +3566,10 @@ function GroupView({ students, totalGroups, groupPoints, pointDivisor, presets, 
 
               <div className="forest-group-card-footer p-2.5 border-t border-slate-100 rounded-b-xl">
                 <div className="flex items-center gap-2">
-                  <button type="button" onClick={(event) => { event.stopPropagation(); onShowGroupHistory(groupId); }} className="text-xs text-slate-500 hover:text-indigo-600 hover:underline" title="查看本組加扣分紀錄"><History className="inline h-3.5 w-3.5 mr-0.5" />紀錄</button>
-                  <button type="button" onClick={(event) => { event.stopPropagation(); onSettleSingleGroup(groupId); }} className="rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs font-bold text-amber-800 transition hover:bg-amber-100" title="結算本組分數入個人並清空本組名單">結算本組</button>
+                  <button type="button" onClick={(event) => { event.stopPropagation(); onShowGroupHistory(groupId); }} className="whitespace-nowrap text-xs text-slate-500 hover:text-indigo-600 hover:underline" title="查看本組加扣分紀錄"><History className="inline h-3.5 w-3.5 mr-0.5" />紀錄</button>
+                  <button type="button" onClick={(event) => { event.stopPropagation(); onSettleSingleGroup(groupId); }} className="whitespace-nowrap rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs font-bold text-amber-800 transition hover:bg-amber-100" title="結算本組分數入個人並清空本組名單">結算本組</button>
                 </div>
-                <span className="text-xs font-bold text-emerald-700">點選小組加扣分</span>
+                <span className="whitespace-nowrap text-xs font-bold text-emerald-700">小組加扣分</span>
               </div>
             </div>
           );
@@ -4705,21 +4737,29 @@ function GroupHistoryModal({ groupId, classId, onClose }) {
   const [entries, setEntries] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [showSettled, setShowSettled] = useState(false);
 
   useEffect(() => {
+    setShowSettled(false);
     const historyQuery = query(
       collection(db, 'artifacts', appId, 'public', 'data', 'point_history'),
       where('classId', '==', classId),
-      where('groupId', '==', groupId),
-      where('type', '==', '小組加扣分')
+      where('groupId', '==', groupId)
     );
     const unsubscribe = onSnapshot(historyQuery, (snapshot) => {
       const seenEvents = new Set<string>();
       const rows = snapshot.docs
         .map(item => ({ id: item.id, ...item.data() } as any))
-        .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0))
+        .filter(entry => entry.type === '小組加扣分' || entry.type === '小組結算')
+        .sort((a, b) => {
+          const diff = timestampToMillis(b.createdAt) - timestampToMillis(a.createdAt);
+          if (diff !== 0) return diff;
+          // 同一毫秒或剛寫入時，讓結算標記排在該輪舊紀錄之前
+          if (a.type !== b.type) return a.type === '小組結算' ? -1 : 1;
+          return 0;
+        })
         .filter(entry => {
-          const eventKey = entry.eventId || entry.id;
+          const eventKey = `${entry.type}_${entry.eventId || entry.id}`;
           if (seenEvents.has(eventKey)) return false;
           seenEvents.add(eventKey);
           return true;
@@ -4738,6 +4778,36 @@ function GroupHistoryModal({ groupId, classId, onClose }) {
     ? new Date(timestamp.seconds * 1000).toLocaleString('zh-TW', { hour12: false })
     : '剛剛';
 
+  const latestSettleIdx = entries.findIndex(entry => entry.type === '小組結算');
+  const currentEntries = latestSettleIdx === -1 ? entries : entries.slice(0, latestSettleIdx);
+  const settledEntries = latestSettleIdx === -1 ? [] : entries.slice(latestSettleIdx);
+  const settledActionCount = settledEntries.filter(entry => entry.type === '小組加扣分').length;
+
+  const renderEntryCard = (entry) => {
+    if (entry.type === '小組結算') {
+      return (
+        <div key={entry.id} className="my-2 flex items-center gap-2 text-xs font-bold text-amber-800">
+          <div className="h-px flex-1 bg-amber-200" />
+          <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 whitespace-nowrap">
+            已結算歸零 · {formatTime(entry.createdAt)}{entry.change !== 0 ? `（每人 ${entry.change > 0 ? `+${entry.change}` : entry.change} 分）` : ''}
+          </span>
+          <div className="h-px flex-1 bg-amber-200" />
+        </div>
+      );
+    }
+    return (
+      <div key={entry.id} className="border border-slate-100 rounded-lg p-3 flex items-center gap-3">
+        <span className={`shrink-0 font-black text-lg ${entry.change >= 0 ? 'text-indigo-600' : 'text-red-500'}`}>
+          {entry.change > 0 ? `+${entry.change}` : entry.change}
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-medium text-slate-700 truncate">{entry.reason || '未填寫原因'}</p>
+          <p className="text-xs text-slate-400 mt-1">{formatTime(entry.createdAt)}</p>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 backdrop-blur-sm">
       <div className="bg-white rounded-xl shadow-2xl w-full max-w-md max-h-[80vh] overflow-hidden animate-fade-in-up">
@@ -4746,7 +4816,33 @@ function GroupHistoryModal({ groupId, classId, onClose }) {
           {loading ? <div className="py-10 text-center text-slate-400"><Loader2 className="w-6 h-6 animate-spin mx-auto mb-2" />載入紀錄中...</div>
             : error ? <p className="p-3 text-sm text-red-600 bg-red-50 rounded-lg">{error}</p>
             : entries.length === 0 ? <p className="py-10 text-center text-slate-400 text-sm">目前尚無本組加扣分紀錄</p>
-            : <div className="space-y-2">{entries.map(entry => <div key={entry.id} className="border border-slate-100 rounded-lg p-3 flex items-center gap-3"><span className={`shrink-0 font-black text-lg ${entry.change >= 0 ? 'text-indigo-600' : 'text-red-500'}`}>{entry.change > 0 ? `+${entry.change}` : entry.change}</span><div className="min-w-0 flex-1"><p className="text-sm font-medium text-slate-700 truncate">{entry.reason || '未填寫原因'}</p><p className="text-xs text-slate-400 mt-1">{formatTime(entry.createdAt)}</p></div></div>)}</div>}
+            : (
+              <div className="space-y-2">
+                {currentEntries.length > 0 ? (
+                  currentEntries.map(renderEntryCard)
+                ) : (
+                  <p className="py-4 text-center text-slate-400 text-xs">本輪尚無新的小組加扣分紀錄</p>
+                )}
+                {settledEntries.length > 0 && (
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setShowSettled(prev => !prev)}
+                      className="w-full rounded-lg border border-dashed border-amber-300 bg-amber-50/70 px-3 py-2 text-xs font-bold text-amber-800 hover:bg-amber-100/70 transition"
+                    >
+                      {showSettled
+                        ? '▲ 收合已結算之舊紀錄'
+                        : `▼ 已結算分隔（展開 ${settledActionCount} 筆舊紀錄）`}
+                    </button>
+                    {showSettled && (
+                      <div className="mt-2 space-y-2 opacity-85">
+                        {settledEntries.map(renderEntryCard)}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
         </div>
       </div>
     </div>
