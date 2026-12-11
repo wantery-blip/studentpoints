@@ -644,7 +644,7 @@ body {
 /* Teacher dashboard: leaderboard aside + a calm, task-first central workspace. */
 .forest-workspace {
   display: grid;
-  grid-template-columns: minmax(180px, 208px) minmax(0, 1fr);
+  grid-template-columns: minmax(200px, 232px) minmax(0, 1fr);
   align-items: start;
   gap: 1.25rem;
 }
@@ -655,7 +655,7 @@ body {
   margin: 0;
   min-height: 36rem;
   /* 木牌只顯示標題；第一名卡片從木牌下方的榜單區開始。 */
-  padding: 8.8rem 1.35rem 5.8rem !important;
+  padding: 8.8rem 1.1rem 5.8rem !important;
   border: 0 !important;
   border-radius: 0 !important;
   background: var(--forest-honor-frame) center / 100% 100% no-repeat !important;
@@ -678,11 +678,11 @@ body {
 .forest-honor-sidebar .forest-honor-card { border-color: #eadcc0 !important; background: rgba(255,253,244,.93) !important; }
 .forest-honor-list .forest-honor-card {
   display: grid !important;
-  grid-template-columns: 2.35rem minmax(0, 1fr) auto;
+  grid-template-columns: 2.3rem minmax(0, 1fr) auto;
   align-items: center;
   min-height: 3.7rem;
   height: auto !important;
-  padding: .45rem .55rem !important;
+  padding: .45rem .5rem !important;
   text-align: left !important;
   border-radius: 13px !important;
   box-shadow: 0 2px 5px rgba(98,72,39,.07) !important;
@@ -737,17 +737,22 @@ body {
   grid-column: 2;
   width: auto !important;
   margin: 0 !important;
-  padding: 0 .35rem !important;
+  padding: 0 .25rem !important;
   text-align: left !important;
   color: var(--forest-ink) !important;
-  font-size: 1rem !important;
+  font-size: .95rem !important;
   font-weight: 800 !important;
+}
+.forest-honor-list .forest-honor-card .forest-name-three {
+  letter-spacing: 0;
+  padding-left: .25rem !important;
 }
 .forest-honor-list .forest-honor-card > div:nth-child(3) {
   grid-column: 3;
   color: #55745b !important;
-  font-size: .9rem !important;
+  font-size: .88rem !important;
   font-weight: 700 !important;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .forest-main-workspace { min-width: 0; }

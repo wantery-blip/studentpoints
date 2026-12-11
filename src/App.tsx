@@ -1195,7 +1195,7 @@ function StudentDashboard({ classId, onBack, onShowRewardGuide }) {
                   {s.name}
                 </div>
                 <div className={`text-lg font-black leading-none sm:text-xl ${s.performanceTotal >= 0 ? 'text-indigo-600' : 'text-red-500'}`}>
-                  {formatPoints(s.performanceTotal)}
+                  {formatStudentCardPoints(s.performanceTotal)}
                 </div>
               </div>
             ))}
@@ -2376,6 +2376,30 @@ function Dashboard({ user, teacherId, onLogout }) {
           });
           await batch.commit();
         }
+      } else if (lastAction.kind === 'settle') {
+        for (const groupItem of lastAction.groups) {
+          await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'group_points', `${lastAction.classId}_${groupItem.groupId}`), {
+            classId: lastAction.classId, groupId: groupItem.groupId, points: groupItem.prevPoints, updatedAt: serverTimestamp()
+          }, { merge: true });
+        }
+        for (let start = 0; start < lastAction.members.length; start += 225) {
+          const batch = writeBatch(db);
+          lastAction.members.slice(start, start + 225).forEach(member => {
+            const studentRef = doc(db, 'artifacts', appId, 'public', 'data', 'student_points', member.studentId);
+            const updatePayload: Record<string, any> = { groupId: member.prevGroupId };
+            if (member.bonus !== 0) {
+              updatePayload.points = increment(-member.bonus);
+              updatePayload.performancePoints = increment(-member.bonus);
+              updatePayload.lastReason = '復原小組結算';
+              updatePayload.lastUpdate = serverTimestamp();
+            }
+            batch.update(studentRef, updatePayload);
+            if (member.historyId) {
+              batch.delete(doc(db, 'artifacts', appId, 'public', 'data', 'point_history', member.historyId));
+            }
+          });
+          await batch.commit();
+        }
       }
       setLastAction(null);
       notify('已復原上一步操作');
@@ -2572,6 +2596,133 @@ function Dashboard({ user, teacherId, onLogout }) {
     }
   };
 
+  const executeSettleGroups = async (targetGroupIds: number[]) => {
+    const targetSet = new Set(targetGroupIds);
+    const targetStudents = students.filter(s => s.groupId != null && targetSet.has(s.groupId));
+    const groupSnapshots = targetGroupIds.map(groupId => {
+      const prevPoints = Number(groupPoints[groupId] || 0);
+      const bonus = includeGroupPointsInIndividualTotal
+        ? Math.round((prevPoints / (Number(groupPointDivisor) || 1)) * 10) / 10
+        : 0;
+      return { groupId, prevPoints, bonus };
+    });
+    const bonusByGroup = new Map(groupSnapshots.map(item => [item.groupId, item.bonus]));
+    const eventId = doc(collection(db, 'artifacts', appId, 'public', 'data', 'point_history')).id;
+    const memberSnapshots: Array<{ studentId: string; prevGroupId: number; bonus: number; historyId: string | null }> = [];
+
+    try {
+      for (const groupItem of groupSnapshots) {
+        if (groupItem.prevPoints !== 0) {
+          await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'group_points', `${selectedClassId}_${groupItem.groupId}`), {
+            classId: selectedClassId, groupId: groupItem.groupId, points: 0, updatedAt: serverTimestamp()
+          }, { merge: true });
+        }
+      }
+      for (let start = 0; start < targetStudents.length; start += 225) {
+        const batch = writeBatch(db);
+        targetStudents.slice(start, start + 225).forEach(student => {
+          const bonus = bonusByGroup.get(student.groupId) || 0;
+          const studentRef = doc(db, 'artifacts', appId, 'public', 'data', 'student_points', student.id);
+          let historyId: string | null = null;
+          if (bonus !== 0) {
+            const finalReason = `第 ${student.groupId} 組小組結算`;
+            const historyRef = doc(collection(db, 'artifacts', appId, 'public', 'data', 'point_history'));
+            historyId = historyRef.id;
+            batch.update(studentRef, {
+              groupId: null,
+              points: increment(bonus),
+              performancePoints: typeof student.performancePoints === 'number'
+                ? increment(bonus)
+                : pointValue(student.points) + bonus,
+              lastReason: finalReason,
+              lastUpdate: serverTimestamp()
+            });
+            batch.set(historyRef, {
+              classId: selectedClassId, studentId: student.id, teacherId, change: bonus,
+              reason: finalReason, groupId: student.groupId, type: '小組結算', eventId, createdAt: serverTimestamp()
+            });
+          } else {
+            batch.update(studentRef, { groupId: null });
+          }
+          memberSnapshots.push({ studentId: student.id, prevGroupId: student.groupId, bonus, historyId });
+        });
+        await batch.commit();
+      }
+      const logItems = targetStudents
+        .filter(student => (bonusByGroup.get(student.groupId) || 0) !== 0)
+        .map(student => {
+          const bonus = bonusByGroup.get(student.groupId) || 0;
+          return {
+            type: '小組結算',
+            studentId: student.id,
+            studentNumber: student.studentNumber || '',
+            studentName: student.name,
+            change: bonus,
+            reason: `第 ${student.groupId} 組小組結算`,
+            groupId: student.groupId
+          };
+        });
+      if (logItems.length > 0) sendScoreLog(logItems);
+
+      const singleLabel = targetGroupIds.length === 1 ? `結算第 ${targetGroupIds[0]} 組` : '全班小組結算';
+      setLastAction({
+        id: eventId,
+        kind: 'settle',
+        classId: selectedClassId,
+        groups: groupSnapshots,
+        members: memberSnapshots,
+        label: `${singleLabel}（${targetStudents.length} 人）`
+      });
+      notify(`${singleLabel}完成！已將分數結算入個人並清空分組名單（可於左下角復原上一步）。`);
+    } catch (err) {
+      console.error(err);
+      if (reportQuotaError(err)) return;
+      notify('小組結算失敗，請稍後再試', 'error');
+    }
+  };
+
+  const requestSettleAllGroups = () => {
+    const total = selectedClass?.totalGroups || 6;
+    const allGroupIds = Array.from({ length: total }, (_, idx) => idx + 1);
+    const hasMembers = students.some(s => s.groupId != null);
+    const hasPoints = allGroupIds.some(gid => Number(groupPoints[gid] || 0) !== 0);
+    if (!hasMembers && !hasPoints) {
+      notify('目前沒有組員或小組積分需要結算', 'info');
+      return;
+    }
+    const summaryLines = allGroupIds
+      .map(gid => {
+        const count = students.filter(s => s.groupId === gid).length;
+        const pts = Number(groupPoints[gid] || 0);
+        const bonus = includeGroupPointsInIndividualTotal
+          ? Math.round((pts / (Number(groupPointDivisor) || 1)) * 10) / 10
+          : 0;
+        if (count === 0 && pts === 0) return null;
+        return `第 ${gid} 組（${count} 人）：小組 ${formatPoints(pts)} 分 → 每人入帳 ${bonus >= 0 ? `+${formatStudentCardPoints(bonus)}` : formatStudentCardPoints(bonus)} 分`;
+      })
+      .filter(Boolean);
+    const detail = includeGroupPointsInIndividualTotal
+      ? `確定執行「全班結算」嗎？\n\n${summaryLines.join('\n')}\n\n執行後會將各組換算分數（取至小數第 1 位）正式加入組員個人可用與累積分數，並將小組積分歸零、清空全班分組名單。完成後可使用左下角「復原上一步」回復。`
+      : `確定執行「全班結算」嗎？\n\n本班目前未開啟小組分數併入個人總積分，將直接把所有小組積分歸零並清空全班分組名單。完成後可使用左下角「復原上一步」回復。`;
+    askConfirm('全班小組結算確認', detail, () => executeSettleGroups(allGroupIds));
+  };
+
+  const requestSettleSingleGroup = (groupId: number) => {
+    const members = students.filter(s => s.groupId === groupId);
+    const pts = Number(groupPoints[groupId] || 0);
+    if (members.length === 0 && pts === 0) {
+      notify(`第 ${groupId} 組目前沒有成員與積分`, 'info');
+      return;
+    }
+    const bonus = includeGroupPointsInIndividualTotal
+      ? Math.round((pts / (Number(groupPointDivisor) || 1)) * 10) / 10
+      : 0;
+    const detail = includeGroupPointsInIndividualTotal
+      ? `確定結算「第 ${groupId} 組」嗎？\n組員人數：${members.length} 人\n目前小組積分：${formatPoints(pts)} 分（÷ ${formatPoints(groupPointDivisor)} = 每人 ${bonus >= 0 ? `+${formatStudentCardPoints(bonus)}` : formatStudentCardPoints(bonus)} 分）\n\n執行後將把換算分數正式加入這 ${members.length} 位組員個人分數，並將第 ${groupId} 組積分歸零、清空組員名單。完成後可使用左下角「復原上一步」回復。`
+      : `確定結算「第 ${groupId} 組」嗎？\n本班目前未開啟小組分數併入個人總積分，將直接把第 ${groupId} 組積分歸零並清空組員名單。完成後可使用左下角「復原上一步」回復。`;
+    askConfirm(`第 ${groupId} 組結算確認`, detail, () => executeSettleGroups([groupId]));
+  };
+
   if (isLoggingOut) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50 flex-col gap-4">
@@ -2737,7 +2888,7 @@ function Dashboard({ user, teacherId, onLogout }) {
                       {s.name}
                     </div>
                     <div className={`font-black leading-none ${s.performanceTotal >= 0 ? 'text-indigo-600' : 'text-red-500'}`} style={{ fontSize: `${1 * honorFontScale}rem` }}>
-                      {formatPoints(s.performanceTotal)}
+                      {formatStudentCardPoints(s.performanceTotal)}
                     </div>
                   </div>
                 ))
@@ -2780,6 +2931,8 @@ function Dashboard({ user, teacherId, onLogout }) {
               onRemoveFromGroup={handleRemoveFromGroup}
               onGroupPointAction={handleGroupPoints}
               onShowGroupHistory={setHistoryGroupId}
+              onSettleAllGroups={requestSettleAllGroups}
+              onSettleSingleGroup={requestSettleSingleGroup}
             />
           )}
           </main>
@@ -3282,7 +3435,7 @@ function GroupScoreModal({ groupId, currentPoints, presets, onConfirm, onClose }
 }
 
 // --- 小組管理視圖元件 ---
-function GroupView({ students, totalGroups, groupPoints, pointDivisor, presets, onAssignGroup, onRemoveFromGroup, onGroupPointAction, onShowGroupHistory }) {
+function GroupView({ students, totalGroups, groupPoints, pointDivisor, presets, onAssignGroup, onRemoveFromGroup, onGroupPointAction, onShowGroupHistory, onSettleAllGroups, onSettleSingleGroup }) {
   const [inputMap, setInputMap] = useState({}); 
   const [scoreGroupId, setScoreGroupId] = useState<number | null>(null);
 
@@ -3308,7 +3461,21 @@ function GroupView({ students, totalGroups, groupPoints, pointDivisor, presets, 
   };
 
   return (
-    <div className="animate-fade-in">
+    <div className="animate-fade-in space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200/80 bg-white/80 px-3.5 py-2.5 shadow-sm">
+        <p className="text-xs text-slate-600">
+          換小組前請先結算：會將目前小組積分 ÷ N（取至小數第 1 位）正式入帳到組員個人分數，再歸零小組並清空名單。
+        </p>
+        <button
+          type="button"
+          onClick={onSettleAllGroups}
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white shadow-sm transition hover:bg-indigo-700"
+        >
+          <CheckCircle className="h-3.5 w-3.5" />
+          <span>全班結算</span>
+        </button>
+      </div>
+
       {/* 各小組卡片網格 */}
       <div className="forest-group-grid grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         {groups.map(groupId => {
@@ -3366,7 +3533,10 @@ function GroupView({ students, totalGroups, groupPoints, pointDivisor, presets, 
               </div>
 
               <div className="forest-group-card-footer p-2.5 border-t border-slate-100 rounded-b-xl">
-                <button type="button" onClick={(event) => { event.stopPropagation(); onShowGroupHistory(groupId); }} className="text-xs text-slate-500 hover:text-indigo-600 hover:underline" title="查看本組加扣分紀錄"><History className="inline h-3.5 w-3.5 mr-1" />加扣分紀錄</button>
+                <div className="flex items-center gap-2">
+                  <button type="button" onClick={(event) => { event.stopPropagation(); onShowGroupHistory(groupId); }} className="text-xs text-slate-500 hover:text-indigo-600 hover:underline" title="查看本組加扣分紀錄"><History className="inline h-3.5 w-3.5 mr-0.5" />紀錄</button>
+                  <button type="button" onClick={(event) => { event.stopPropagation(); onSettleSingleGroup(groupId); }} className="rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs font-bold text-amber-800 transition hover:bg-amber-100" title="結算本組分數入個人並清空本組名單">結算本組</button>
+                </div>
                 <span className="text-xs font-bold text-emerald-700">點選小組加扣分</span>
               </div>
             </div>
@@ -4634,7 +4804,7 @@ function StudentHistoryModal({ student, classId, onRevertEntry, onClose }) {
           ) : (
             <div className="space-y-2">
               {entries.map(entry => {
-                const canRevert = Boolean(onRevertEntry) && entry.type !== '小組加扣分';
+                const canRevert = Boolean(onRevertEntry) && entry.type !== '小組加扣分' && entry.type !== '小組結算';
                 return (
                   <div key={entry.id} className="border border-slate-100 rounded-lg p-3 flex items-center gap-3">
                     <span className={`shrink-0 font-black text-lg ${entry.change >= 0 ? 'text-indigo-600' : 'text-red-500'}`}>
