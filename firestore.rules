@@ -123,10 +123,12 @@ service cloud.firestore {
           (!request.resource.data.keys().hasAny(['includeGroupPointsInIndividualTotal']) || request.resource.data.includeGroupPointsInIndividualTotal is bool) &&
           (!request.resource.data.keys().hasAny(['growthThresholds']) ||
             (request.resource.data.growthThresholds is list && request.resource.data.growthThresholds.size() == 4)) &&
+          (!request.resource.data.keys().hasAny(['groupNames']) ||
+            request.resource.data.groupNames is map) &&
           getAfter(codePath(request.resource.data.classCode)).data.classId == classId;
         allow update: if isOwner(resource.data.teacherId) &&
           request.resource.data.teacherId == resource.data.teacherId &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','classCode','totalGroups','groupPointDivisor','includeGroupPointsInIndividualTotal','growthThresholds']) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','classCode','totalGroups','groupPointDivisor','includeGroupPointsInIndividualTotal','growthThresholds','groupNames']) &&
           request.resource.data.name is string &&
           validCode(request.resource.data.classCode) &&
           request.resource.data.totalGroups >= 1 && request.resource.data.totalGroups <= 20 &&
@@ -135,6 +137,8 @@ service cloud.firestore {
           (!request.resource.data.keys().hasAny(['includeGroupPointsInIndividualTotal']) || request.resource.data.includeGroupPointsInIndividualTotal is bool) &&
           (!request.resource.data.keys().hasAny(['growthThresholds']) ||
             (request.resource.data.growthThresholds is list && request.resource.data.growthThresholds.size() == 4)) &&
+          (!request.resource.data.keys().hasAny(['groupNames']) ||
+            request.resource.data.groupNames is map) &&
           getAfter(codePath(request.resource.data.classCode)).data.classId == classId;
         allow delete: if isOwner(resource.data.teacherId);
       }

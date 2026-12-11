@@ -92,6 +92,16 @@ test('教師可設定學生性別，但不可寫入未允許的值', async () =>
   }));
 });
 
+test('教師可設定班級自訂小組名稱 map，但不可寫入非 map 型別', async () => {
+  const db = teacherDb('teacher-a');
+  await assertSucceeds(updateDoc(doc(db, path('classes', 'class-a')), {
+    groupNames: { '1': '太陽隊', '2': '月亮隊' }
+  }));
+  await assertFails(updateDoc(doc(db, path('classes', 'class-a')), {
+    groupNames: ['太陽隊']
+  }));
+});
+
 test('其他教師不可讀寫非自己班級，也不可偽造 teacherId', async () => {
   const db = teacherDb('teacher-b');
   await assertFails(getDoc(doc(db, path('student_points', 'student-a'))));
