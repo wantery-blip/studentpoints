@@ -36,7 +36,9 @@
   background-image: url('/ocean-emoji/student-card-coral-top-right.png');
 }
 [data-website-style="ocean"] .forest-student-card {
-  background: var(--forest-sage-pale) !important;
+  /* Give the illustration its own space after the two content rows. */
+  grid-template-rows: auto auto minmax(21cqi, 1fr);
+  background: linear-gradient(#e1f8f6, #bceceb 60%, #a7e3e6) !important;
   border-color: var(--forest-line) !important;
 }
 [data-website-style="ocean"] .forest-student-card[class*="ring-2"] {
@@ -44,17 +46,15 @@
 }
 [data-website-style="ocean"] .forest-student-card .forest-growth-plant {
   /* The illustration stays in the grid row below the score. */
-  width: calc(100% + .84rem);
-  height: 100%;
+  width: 100%;
+  height: calc(100% - .12rem);
   transform: none;
-  background-size: cover;
+  background-size: contain;
   background-position: center bottom;
   mask-image: linear-gradient(to bottom, transparent, black 12%);
 }
-[data-website-style="ocean"] .forest-student-name,
-[data-website-style="ocean"] .forest-student-score {
-  background-color: rgba(244, 253, 253, .92);
-  border-radius: .35rem;
+[data-website-style="ocean"] .forest-student-name {
+  text-align: center;
 }
 [data-website-style="ocean"] .forest-growth-stage-0 { background-image: url('/ocean-emoji/ocean-growth-01.png'); }
 [data-website-style="ocean"] .forest-growth-stage-1 { background-image: url('/ocean-emoji/ocean-growth-02.png'); }
