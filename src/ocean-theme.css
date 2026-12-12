@@ -35,12 +35,21 @@
 [data-website-style="ocean"] .forest-student-card::before {
   background-image: url('/ocean-emoji/student-card-coral-top-right.png');
 }
+[data-website-style="ocean"] .forest-student-card {
+  background: var(--forest-sage-pale) !important;
+  border-color: var(--forest-line) !important;
+}
+[data-website-style="ocean"] .forest-student-card[class*="ring-2"] {
+  border-color: var(--forest-moss) !important;
+}
 [data-website-style="ocean"] .forest-student-card .forest-growth-plant {
-  /* Use the remaining grid row below the score, even when the text grows. */
-  width: 100%;
+  /* The illustration stays in the grid row below the score. */
+  width: calc(100% + .84rem);
   height: 100%;
   transform: none;
-  border-radius: .45rem;
+  background-size: cover;
+  background-position: center bottom;
+  mask-image: linear-gradient(to bottom, transparent, black 12%);
 }
 [data-website-style="ocean"] .forest-student-name,
 [data-website-style="ocean"] .forest-student-score {
