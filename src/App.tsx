@@ -296,7 +296,11 @@ const growthStageFor = (score, configuredThresholds = DEFAULT_GROWTH_THRESHOLDS)
   if (points < maxStage) return stageWithin(phase4, maxStage, 12, 5);
   return 17;
 };
-const growthStageLabel = GROWTH_STAGE_LABELS;
+const OCEAN_STAGE_LABELS = [
+  '海底起點', '珊瑚初芽', '珊瑚分枝', '粉紅珊瑚', '雙色珊瑚', '藍魚初訪',
+  '小丑魚家', '銀魚成群', '沙地海星', '礁縫小蝦', '海草藏馬', '海龜來訪',
+  '珊瑚花園', '魟魚掠影', '日照礁谷', '夜海微光', '礁門巡遊', '萬魚歸礁',
+];
 
 const QUOTA_HOLD_KEY = 'studentpoints_quota_hold';
 
@@ -402,6 +406,15 @@ const applyStudentChanges = (byId: Map<string, any>, snapshot: any) => {
 
 // --- UI Feedback Context (取代原生 alert 與 confirm，提供更佳的使用者體驗) ---
 const UIContext = createContext(null);
+const WEBSITE_STYLES = [
+  { id: 'forest', label: '生命成長' },
+  { id: 'ocean', label: '海洋復育' },
+] as const;
+type WebsiteStyle = typeof WEBSITE_STYLES[number]['id'];
+const WebsiteStyleContext = createContext({
+  style: 'forest' as WebsiteStyle,
+  changeStyle: (_value: string) => {},
+});
 
 function useUI() {
   return useContext(UIContext);
@@ -409,6 +422,15 @@ function useUI() {
 
 // --- Main Application Component ---
 export default function App() {
+  const [websiteStyle, setWebsiteStyle] = useState<WebsiteStyle>(() =>
+    WEBSITE_STYLES.find(({ id }) => id === readLocal('studentpoints_website_style'))?.id ?? 'forest'
+  );
+  const changeStyle = (value: string) => {
+    const selected = WEBSITE_STYLES.find(({ id }) => id === value);
+    if (!selected) return;
+    setWebsiteStyle(selected.id);
+    writeLocal('studentpoints_website_style', selected.id);
+  };
   const [user, setUser] = useState(null);
   const [teacherProfile, setTeacherProfile] = useState(null);
   const [authReady, setAuthReady] = useState(false);
@@ -570,7 +592,8 @@ export default function App() {
 
   return (
     <UIContext.Provider value={uiValue}>
-      <div className="forest-app min-h-screen bg-slate-100 font-sans text-slate-800 relative">
+      <WebsiteStyleContext.Provider value={{ style: websiteStyle, changeStyle }}>
+      <div data-website-style={websiteStyle} className="forest-app min-h-screen bg-slate-100 font-sans text-slate-800 relative">
         {!isOnline && (
           <div className="sticky top-0 z-[110] bg-amber-500 px-4 py-2 text-center text-sm font-medium text-amber-950">
             目前離線：資料會在重新連線後同步；請勿關閉尚未完成的操作。
@@ -658,6 +681,7 @@ export default function App() {
           />
         )}
       </div>
+      </WebsiteStyleContext.Provider>
     </UIContext.Provider>
   );
 }
@@ -777,6 +801,7 @@ function StudentLogin({ onJoin, onBack }) {
 
 // --- 學生唯讀成長卡：不提供加扣分操作或歷程，僅呈現班級公開積分與成長階段。 ---
 function StudentReadOnlyCard({ student, growthThresholds }) {
+  const growthStageLabel = useContext(WebsiteStyleContext).style === 'ocean' ? OCEAN_STAGE_LABELS : GROWTH_STAGE_LABELS;
   const availableScore = student.availablePoints ?? student.totalPoints ?? student.points;
   const performanceScore = student.performanceTotal ?? performanceBasePointsFor(student);
   const growthStage = growthStageFor(performanceScore, growthThresholds);
@@ -796,13 +821,17 @@ function StudentReadOnlyCard({ student, growthThresholds }) {
 
 // --- 奇幻森林成長圖鑑：全班共同解鎖，1–12 階未解鎖顯示剪影，13–18 階未解鎖顯示神秘種子封印卡。 ---
 function StudentGrowthCodex({ classNameLabel, students, growthThresholds, onBack }) {
+  const { style } = useContext(WebsiteStyleContext);
+  const stageImage = (index: number) => style === 'ocean'
+    ? `${import.meta.env.BASE_URL}ocean-emoji/ocean-growth-${String(index + 1).padStart(2, '0')}.png`
+    : growthStageImageUrl(index);
   const milestones = useMemo(() => growthStageMilestonesFor(growthThresholds), [growthThresholds]);
   const maxClassPoints = useMemo(() => (
     students.reduce((best, student) => Math.max(best, Number(student.performanceTotal || 0)), 0)
   ), [students]);
 
   const stageEntries = useMemo(() => (
-    GROWTH_STAGE_LABELS.map((name, index) => {
+    (style === 'ocean' ? OCEAN_STAGE_LABELS : GROWTH_STAGE_LABELS).map((name, index) => {
       const minPoints = milestones[index] ?? 0;
       const unlockedStudents = students
         .filter(student => growthStageFor(student.performanceTotal, growthThresholds) >= index)
@@ -828,7 +857,7 @@ function StudentGrowthCodex({ classNameLabel, students, growthThresholds, onBack
         isFinalStage: index === GROWTH_STAGE_LABELS.length - 1,
       };
     })
-  ), [students, growthThresholds, milestones]);
+  ), [students, growthThresholds, milestones, style]);
 
   const unlockedStageCount = stageEntries.filter(entry => entry.unlocked).length;
   const nextLockedEntry = stageEntries.find(entry => !entry.unlocked) || null;
@@ -909,7 +938,7 @@ function StudentGrowthCodex({ classNameLabel, students, growthThresholds, onBack
                           <div className="forest-codex-stage-art mt-2">
                             <div
                               className="forest-codex-tree-img"
-                              style={{ backgroundImage: `url('${growthStageImageUrl(entry.index)}')` }}
+                              style={{ backgroundImage: `url('${stageImage(entry.index)}')` }}
                               role="img"
                               aria-label={`第 ${entry.stageNumber} 階：${entry.name}`}
                             />
@@ -1015,7 +1044,7 @@ function StudentGrowthCodex({ classNameLabel, students, growthThresholds, onBack
                         <div className="forest-codex-stage-art mt-2" aria-label={`第 ${entry.stageNumber} 階未解鎖剪影`}>
                           <div
                             className="forest-codex-tree-img forest-codex-tree-silhouette"
-                            style={{ backgroundImage: `url('${growthStageImageUrl(entry.index)}')` }}
+                            style={{ backgroundImage: `url('${stageImage(entry.index)}')` }}
                           />
                           <div className="forest-codex-question-badge" aria-hidden="true">?</div>
                         </div>
@@ -4679,23 +4708,24 @@ function SettingsModal({ onClose, classId, teacherUid, currentEmail, currentBack
                   <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="w-full pl-9 pr-3 py-2 border rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none" placeholder="example@gmail.com" />
                 </div>
               </div>
-              <div className="border-t border-slate-200 pt-4">
-                <label className="block text-sm font-medium text-slate-700 mb-1">榮譽榜字體大小</label>
-                <p className="text-xs text-slate-500 mb-3">等比例調整名次、學生姓名與分數；此顯示設定只保存在目前瀏覽器。</p>
-                <div className="flex items-center justify-between gap-3">
+              <WebsiteStyleSelect />
+              <div className="grid grid-cols-2 gap-3 border-t border-slate-200 pt-4">
+              <div>
+                <div className="block text-sm font-medium text-slate-700 mb-1">榮譽榜字體大小</div>
+                <div className="flex items-center justify-between gap-1">
                   <button type="button" onClick={() => onHonorFontScaleChange?.(-0.1)} disabled={honorFontScale <= 0.8} className="w-10 h-10 rounded-lg border border-slate-300 text-xl font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-40" aria-label="縮小榮譽榜字體">−</button>
                   <div className="flex-1 text-center"><span className="font-bold text-indigo-700 text-lg">{Math.round(honorFontScale * 100)}%</span><p className="text-xs text-slate-400">可調整 80%–160%</p></div>
                   <button type="button" onClick={() => onHonorFontScaleChange?.(0.1)} disabled={honorFontScale >= 1.6} className="w-10 h-10 rounded-lg border border-slate-300 text-xl font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-40" aria-label="放大榮譽榜字體">+</button>
                 </div>
               </div>
-              <div className="border-t border-slate-200 pt-4">
-                <label className="block text-sm font-medium text-slate-700 mb-1">學生卡字體大小</label>
-                <p className="text-xs text-slate-500 mb-3">調整學生卡的座號、姓名與分數；此顯示設定只保存在目前瀏覽器。</p>
-                <div className="flex items-center justify-between gap-3">
+              <div>
+                <div className="block text-sm font-medium text-slate-700 mb-1">學生卡字體大小</div>
+                <div className="flex items-center justify-between gap-1">
                   <button type="button" onClick={() => onStudentFontScaleChange?.(-0.1)} disabled={studentFontScale <= 0.8} className="w-10 h-10 rounded-lg border border-slate-300 text-xl font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-40" aria-label="縮小學生卡字體">−</button>
                   <div className="flex-1 text-center"><span className="font-bold text-indigo-700 text-lg">{Math.round(studentFontScale * 100)}%</span><p className="text-xs text-slate-400">可調整 80%–160%</p></div>
                   <button type="button" onClick={() => onStudentFontScaleChange?.(0.1)} disabled={studentFontScale >= 1.6} className="w-10 h-10 rounded-lg border border-slate-300 text-xl font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-40" aria-label="放大學生卡字體">+</button>
                 </div>
+              </div>
               </div>
               <div className="pt-4">
                 <button type="submit" disabled={loading} className="w-full bg-indigo-600 text-white font-bold py-2 rounded-lg hover:bg-indigo-700 transition shadow-md">{loading ? '儲存中...' : '儲存設定'}</button>
@@ -4934,6 +4964,19 @@ function SettingsModal({ onClose, classId, teacherUid, currentEmail, currentBack
 }
 
 // --- 小組加扣分歷程 ---
+function WebsiteStyleSelect() {
+  const { style, changeStyle } = useContext(WebsiteStyleContext);
+  return (
+    <label className="block border-t border-slate-200 pt-4 text-sm font-medium text-slate-700">
+      網站風格
+      <select value={style} onChange={event => changeStyle(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2">
+        {WEBSITE_STYLES.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+      </select>
+      <span className="mt-1 block text-xs text-slate-500">立即套用並記住此瀏覽器的選擇。</span>
+    </label>
+  );
+}
+
 function GroupHistoryModal({ groupId, groupName, classId, onClose }) {
   const [entries, setEntries] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -5264,6 +5307,7 @@ type CompactStudentCardProps = {
 };
 
 const CompactStudentCard = React.memo(function CompactStudentCard({ student, selected, onSelect, onShowHistory, fontScale, growthThresholds }: CompactStudentCardProps) {
+  const growthStageLabel = useContext(WebsiteStyleContext).style === 'ocean' ? OCEAN_STAGE_LABELS : GROWTH_STAGE_LABELS;
   const availableScore = student.availablePoints ?? student.totalPoints ?? student.points;
   const performanceScore = student.performanceTotal ?? performanceBasePointsFor(student);
   const growthStage = growthStageFor(performanceScore, growthThresholds);

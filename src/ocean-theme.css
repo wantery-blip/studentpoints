@@ -1,0 +1,72 @@
+[data-website-style="ocean"] {
+  --forest-moss: #12656d;
+  --forest-moss-deep: #104d56;
+  --forest-sage: #83c9cb;
+  --forest-sage-pale: #e5f7f6;
+  --forest-paper: #eff9fb;
+  --forest-ink: #153e47;
+  --forest-line: #b2d9dd;
+}
+[data-website-style="ocean"] .forest-dashboard {
+  background-image: url('/ocean-emoji/dashboard.png');
+  background-size: cover;
+}
+[data-website-style="ocean"] .forest-topbar::before,
+[data-website-style="ocean"] .forest-topbar::after {
+  content: '';
+  position: absolute;
+  top: .25rem;
+  bottom: .25rem;
+  width: min(18%, 8rem);
+  z-index: 0;
+  pointer-events: none;
+  background: url('/ocean-emoji/topbar.png') left center / auto 100% no-repeat;
+  opacity: .24;
+}
+[data-website-style="ocean"] .forest-topbar::before { left: 0; right: auto; }
+[data-website-style="ocean"] .forest-topbar::after { right: 0; background-position: right center; }
+[data-website-style="ocean"] .forest-honor-sidebar {
+  background-image: url('/ocean-emoji/honor.png') !important;
+}
+[data-website-style="ocean"] .forest-honor-sidebar .forest-honor-heading {
+  color: var(--forest-ink) !important;
+  text-shadow: none;
+}
+[data-website-style="ocean"] .forest-student-card::before {
+  background-image: url('/ocean-emoji/student-card-coral-top-right.png');
+}
+[data-website-style="ocean"] .forest-student-card .forest-growth-plant {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: none;
+  z-index: -1;
+  grid-area: auto;
+}
+[data-website-style="ocean"] .forest-student-name,
+[data-website-style="ocean"] .forest-student-score {
+  background-color: rgba(244, 253, 253, .92);
+  border-radius: .35rem;
+}
+[data-website-style="ocean"] .forest-growth-stage-0 { background-image: url('/ocean-emoji/ocean-growth-01.png'); }
+[data-website-style="ocean"] .forest-growth-stage-1 { background-image: url('/ocean-emoji/ocean-growth-02.png'); }
+[data-website-style="ocean"] .forest-growth-stage-2 { background-image: url('/ocean-emoji/ocean-growth-03.png'); }
+[data-website-style="ocean"] .forest-growth-stage-3 { background-image: url('/ocean-emoji/ocean-growth-04.png'); }
+[data-website-style="ocean"] .forest-growth-stage-4 { background-image: url('/ocean-emoji/ocean-growth-05.png'); }
+[data-website-style="ocean"] .forest-growth-stage-5 { background-image: url('/ocean-emoji/ocean-growth-06.png'); }
+[data-website-style="ocean"] .forest-growth-stage-6 { background-image: url('/ocean-emoji/ocean-growth-07.png'); }
+[data-website-style="ocean"] .forest-growth-stage-7 { background-image: url('/ocean-emoji/ocean-growth-08.png'); }
+[data-website-style="ocean"] .forest-growth-stage-8 { background-image: url('/ocean-emoji/ocean-growth-09.png'); }
+[data-website-style="ocean"] .forest-growth-stage-9 { background-image: url('/ocean-emoji/ocean-growth-10.png'); }
+[data-website-style="ocean"] .forest-growth-stage-10 { background-image: url('/ocean-emoji/ocean-growth-11.png'); }
+[data-website-style="ocean"] .forest-growth-stage-11 { background-image: url('/ocean-emoji/ocean-growth-12.png'); }
+[data-website-style="ocean"] .forest-growth-stage-12 { background-image: url('/ocean-emoji/ocean-growth-13.png'); }
+[data-website-style="ocean"] .forest-growth-stage-13 { background-image: url('/ocean-emoji/ocean-growth-14.png'); }
+[data-website-style="ocean"] .forest-growth-stage-14 { background-image: url('/ocean-emoji/ocean-growth-15.png'); }
+[data-website-style="ocean"] .forest-growth-stage-15 { background-image: url('/ocean-emoji/ocean-growth-16.png'); }
+[data-website-style="ocean"] .forest-growth-stage-16 { background-image: url('/ocean-emoji/ocean-growth-17.png'); }
+[data-website-style="ocean"] .forest-growth-stage-17 { background-image: url('/ocean-emoji/ocean-growth-18.png'); }
+[data-website-style="ocean"] .forest-honor-list .forest-honor-card:nth-child(1) > div:nth-child(1) { background-image: url('/ocean-emoji/honor-medal-gold.png') !important; }
+[data-website-style="ocean"] .forest-honor-list .forest-honor-card:nth-child(2) > div:nth-child(1) { background-image: url('/ocean-emoji/honor-medal-silver.png') !important; }
+[data-website-style="ocean"] .forest-honor-list .forest-honor-card:nth-child(3) > div:nth-child(1) { background-image: url('/ocean-emoji/honor-medal-bronze.png') !important; }
