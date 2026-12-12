@@ -36,8 +36,8 @@
   background-image: url('/ocean-emoji/student-card-coral-top-right.png');
 }
 [data-website-style="ocean"] .forest-student-card {
-  /* Give the illustration its own space after the two content rows. */
-  grid-template-rows: auto auto minmax(21cqi, 1fr);
+  /* Let the artwork row fill the card space left after the text. */
+  grid-template-rows: auto auto minmax(0, 1fr);
   background: linear-gradient(#e1f8f6, #bceceb 60%, #a7e3e6) !important;
   border-color: var(--forest-line) !important;
 }
@@ -46,8 +46,10 @@
 }
 [data-website-style="ocean"] .forest-student-card .forest-growth-plant {
   /* The illustration stays in the grid row below the score. */
+  align-self: stretch;
   width: 100%;
-  height: calc(100% - .12rem);
+  height: auto;
+  margin-top: .12rem;
   transform: none;
   background-size: contain;
   background-position: center bottom;
