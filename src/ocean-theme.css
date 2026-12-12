@@ -36,13 +36,11 @@
   background-image: url('/ocean-emoji/student-card-coral-top-right.png');
 }
 [data-website-style="ocean"] .forest-student-card .forest-growth-plant {
-  position: absolute;
-  inset: 0;
+  /* Use the remaining grid row below the score, even when the text grows. */
   width: 100%;
   height: 100%;
   transform: none;
-  z-index: -1;
-  grid-area: auto;
+  border-radius: .45rem;
 }
 [data-website-style="ocean"] .forest-student-name,
 [data-website-style="ocean"] .forest-student-score {
