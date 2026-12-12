@@ -683,7 +683,7 @@ body {
 }
 .forest-honor-list .forest-honor-card {
   display: grid !important;
-  grid-template-columns: 2.3rem minmax(0, 1fr) auto;
+  grid-template-columns: 2.4rem minmax(0, 1fr) minmax(2.4rem, auto);
   align-items: center;
   min-height: 3.15rem;
   height: auto !important;
@@ -757,7 +757,7 @@ body {
   width: auto !important;
   margin: 0 !important;
   padding: 0 .25rem !important;
-  text-align: left !important;
+  text-align: center !important;
   color: var(--forest-ink) !important;
   font-size: .95rem !important;
   font-weight: 800 !important;
@@ -768,6 +768,8 @@ body {
 }
 .forest-honor-list .forest-honor-card > div:nth-child(3) {
   grid-column: 3;
+  justify-self: end;
+  text-align: right !important;
   color: #55745b !important;
   font-size: .88rem !important;
   font-weight: 700 !important;
@@ -786,6 +788,7 @@ body {
   grid-column: 2;
   grid-row: 1;
   padding: 0 !important;
+  text-align: center !important;
   font-size: .86rem !important;
   line-height: 1.2;
 }
@@ -795,6 +798,8 @@ body {
 .forest-honor-sidebar .forest-honor-card:nth-child(n+4) > div:nth-child(3) {
   grid-column: 2;
   grid-row: 2;
+  justify-self: stretch;
+  text-align: center !important;
   font-size: .75rem !important;
   line-height: 1.1;
 }
@@ -913,16 +918,6 @@ body {
   .forest-workspace { grid-template-columns: 1fr; }
   .forest-honor-sidebar { position: static; padding: 6.2rem 1.2rem 4.8rem !important; }
   .forest-honor-sidebar .forest-honor-list { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
-  .forest-honor-sidebar .forest-honor-card:nth-child(n+4) {
-    grid-template-columns: 2.1rem minmax(0, 1fr) auto;
-    grid-template-rows: auto;
-    min-height: 3.1rem;
-    padding: .35rem .5rem !important;
-  }
-  .forest-honor-sidebar .forest-honor-card:nth-child(n+4) > div:nth-child(1) { grid-row: auto; width: 1.9rem; height: 1.9rem; }
-  .forest-honor-sidebar .forest-honor-card:nth-child(n+4) > div:nth-child(1) span { font-size: .85rem !important; }
-  .forest-honor-sidebar .forest-honor-card:nth-child(n+4) > div:nth-child(2) { grid-row: auto; padding: 0 .25rem !important; font-size: .95rem !important; }
-  .forest-honor-sidebar .forest-honor-card:nth-child(n+4) > div:nth-child(3) { grid-column: 3; grid-row: auto; font-size: .85rem !important; }
 }
 @media (max-width: 639px) {
   .forest-honor-sidebar .forest-honor-list { grid-template-columns: 1fr !important; }
