@@ -1585,6 +1585,7 @@ function Dashboard({ user, teacherId, onLogout }) {
   const [newStudentGender, setNewStudentGender] = useState('');
   const [batchInput, setBatchInput] = useState('');
   const [managedStudentEdits, setManagedStudentEdits] = useState({});
+  const [selectedManagedStudentIds, setSelectedManagedStudentIds] = useState<string[]>([]);
   const [savingManagedStudents, setSavingManagedStudents] = useState(false);
 
   const selectedClass = useMemo(
@@ -1991,7 +1992,7 @@ function Dashboard({ user, teacherId, onLogout }) {
     };
   }, [autoLogoutMinutes]);
 
-  // --- 批次匯入 / 資料救援 (貼上文字解析：座號 姓名 分數) ---
+  // --- 批次匯入 / 資料救援 (貼上文字解析：座號 姓名 性別 分數) ---
   const handleBatchImport = async (textData) => {
     if (!selectedClassId) {
       notify('請先選擇或建立一個班級', 'error');
@@ -2006,67 +2007,75 @@ function Dashboard({ user, teacherId, onLogout }) {
       '確認批次匯入資料',
       `確定要將資料匯入至「${selectedClass?.name}」嗎？\n這將會建立新的學生名單與點數紀錄。`,
       async () => {
-        const lines = textData.split('\n');
-        let successCount = 0;
-        const batch = writeBatch(db);
+        const lines = textData.split(/\r?\n/);
+        const records = [];
 
         for (const line of lines) {
           const cleanLine = line.trim();
           if (!cleanLine) continue;
 
-          // 支援空白、逗號、Tab 分隔
-          const parts = cleanLine.split(/[,\t\s]+/);
+          // 支援空白、逗號、頓號、Tab 分隔
+          const parts = cleanLine.split(/[,，、\t\s]+/).filter(Boolean);
           let num = '';
-          let name = '';
           let points = 0;
+          let gender = '';
 
-          if (parts.length >= 3) {
-            // 格式：座號 姓名 分數
-            const last = parts[parts.length - 1];
-            if (!isNaN(parseInt(last))) {
-              points = parseInt(last);
-              parts.pop();
-            }
-            const first = parts[0];
-            if (/^\d+$/.test(first)) {
-              num = first;
-              parts.shift();
-            }
-            name = parts.join(' ');
-          } else if (parts.length === 2) {
-            // 格式：座號 姓名 或 姓名 分數
-            if (/^\d+$/.test(parts[0])) {
-              num = parts[0];
-              name = parts[1];
-            } else if (!isNaN(parseInt(parts[1]))) {
-              name = parts[0];
-              points = parseInt(parts[1]);
-            } else {
-              name = parts.join(' ');
-            }
-          } else if (parts.length === 1) {
-            name = parts[0];
+          if (parts.length >= 2 && /^\d+$/.test(parts[0])) {
+            num = parts.shift()!;
           }
 
+          let foundPoints = false;
+          let foundGender = false;
+          for (let pass = 0; pass < 2 && parts.length >= 2; pass++) {
+            const last = parts[parts.length - 1];
+            if (!foundPoints && /^-?\d+(?:\.\d+)?$/.test(last)) {
+              points = Number(last);
+              foundPoints = true;
+              parts.pop();
+              continue;
+            }
+            if (!foundGender) {
+              const parsedGender = normalizeGender(last);
+              if (parsedGender) {
+                gender = parsedGender;
+                foundGender = true;
+                parts.pop();
+                continue;
+              }
+            }
+            break;
+          }
+
+          const name = parts.join(' ').trim();
           if (name) {
-            const newDocRef = doc(collection(db, 'artifacts', appId, 'public', 'data', 'student_points'));
-            batch.set(newDocRef, {
-              name: name,
-              studentNumber: num,
-              gender: '',
-              points: points,
-              performancePoints: points,
-              classId: selectedClassId,
-              createdAt: serverTimestamp(),
-              lastReason: '批次匯入'
-            });
-            successCount++;
+            records.push({ name, studentNumber: num, gender, points });
           }
         }
 
+        if (records.length === 0) {
+          notify('未解析到有效的學生資料，請檢查格式', 'error');
+          return;
+        }
+
         try {
-          await batch.commit();
-          notify(`成功匯入 ${successCount} 筆學生資料！`, 'success');
+          for (let start = 0; start < records.length; start += MAX_BATCH_WRITES) {
+            const batch = writeBatch(db);
+            records.slice(start, start + MAX_BATCH_WRITES).forEach(item => {
+              const newDocRef = doc(collection(db, 'artifacts', appId, 'public', 'data', 'student_points'));
+              batch.set(newDocRef, {
+                name: item.name,
+                studentNumber: item.studentNumber,
+                gender: item.gender,
+                points: item.points,
+                performancePoints: item.points,
+                classId: selectedClassId,
+                createdAt: serverTimestamp(),
+                lastReason: '批次匯入'
+              });
+            });
+            await batch.commit();
+          }
+          notify(`成功匯入 ${records.length} 筆學生資料！`, 'success');
         } catch (e) {
           console.error(e);
           if (reportQuotaError(e)) return;
@@ -2156,6 +2165,7 @@ function Dashboard({ user, teacherId, onLogout }) {
       name: student.name || '',
       gender: normalizeGender(student.gender)
     }])));
+    setSelectedManagedStudentIds([]);
     setAddTab('single');
     setShowAddModal(true);
   };
@@ -2166,7 +2176,33 @@ function Dashboard({ user, teacherId, onLogout }) {
       name: student.name || '',
       gender: normalizeGender(student.gender)
     }])));
+    setSelectedManagedStudentIds([]);
     setAddTab('edit');
+  };
+
+  const toggleManagedStudentSelection = (studentId: string) => {
+    setSelectedManagedStudentIds(current => (
+      current.includes(studentId) ? current.filter(id => id !== studentId) : [...current, studentId]
+    ));
+  };
+
+  const applyBulkGenderToSelected = (gender: string) => {
+    if (selectedManagedStudentIds.length === 0) return;
+    const normalized = normalizeGender(gender);
+    const selectedSet = new Set(selectedManagedStudentIds);
+    setManagedStudentEdits(current => {
+      const next = { ...current };
+      students.forEach(student => {
+        if (!selectedSet.has(student.id)) return;
+        next[student.id] = {
+          studentNumber: student.studentNumber || '',
+          name: student.name || '',
+          ...(next[student.id] || {}),
+          gender: normalized
+        };
+      });
+      return next;
+    });
   };
 
   const changeManagedStudent = (student, field, value) => {
@@ -3070,8 +3106,8 @@ function Dashboard({ user, teacherId, onLogout }) {
       {/* 3. 學生管理視窗（單筆新增／批次新增／名單編輯） */}
       {showAddModal && (
         <div className="forest-modal-overlay fixed inset-0 flex items-center justify-center p-4 z-[110] backdrop-blur-sm">
-          <div className={`forest-modal bg-white rounded-xl shadow-2xl w-full ${addTab === 'edit' ? 'max-w-3xl' : 'max-w-sm'} overflow-hidden animate-fade-in-up`}>
-            <div className="forest-modal-titlebar bg-indigo-600 p-4 flex justify-between items-center">
+          <div className={`forest-modal bg-white rounded-xl shadow-2xl w-full ${addTab === 'edit' ? 'max-w-3xl' : 'max-w-sm'} flex flex-col overflow-hidden animate-fade-in-up`}>
+            <div className="forest-modal-titlebar shrink-0 bg-indigo-600 p-4 flex justify-between items-center">
               <h3 className="text-white font-bold flex items-center gap-2">
                 <UserPlus className="w-5 h-5" /> 學生管理 ({selectedClass?.name})
               </h3>
@@ -3080,7 +3116,7 @@ function Dashboard({ user, teacherId, onLogout }) {
               </button>
             </div>
             
-            <div className="flex border-b border-slate-200">
+            <div className="flex shrink-0 border-b border-slate-200">
               <button 
                 onClick={() => setAddTab('single')}
                 className={`flex-1 py-3 text-sm font-medium transition ${addTab === 'single' ? 'text-indigo-600 border-b-2 border-indigo-600 bg-indigo-50/50' : 'text-slate-500 hover:text-slate-700 hover:bg-slate-50'}`}
@@ -3101,7 +3137,7 @@ function Dashboard({ user, teacherId, onLogout }) {
               </button>
             </div>
 
-            <div className="p-6">
+            <div className={`p-5 sm:p-6 ${addTab === 'edit' ? 'flex flex-1 min-h-0 flex-col' : 'overflow-y-auto'}`}>
               {addTab === 'single' ? (
                 <form onSubmit={handleAddStudent}>
                   <div className="space-y-4">
@@ -3176,24 +3212,96 @@ function Dashboard({ user, teacherId, onLogout }) {
                   </div>
                 </form>
               ) : (
-                <div className="space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-sm text-slate-600">可一次修改所有學生的座號、姓名與性別，再統一儲存。</p>
+                <div className="flex flex-1 min-h-0 flex-col gap-3">
+                  <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
+                    <p className="text-sm text-slate-600">可勾選多位學生批次設定性別，或逐筆修改座號、姓名與性別後統一儲存。</p>
                     <span className="text-xs font-medium text-slate-500">共 {students.length} 位學生</span>
                   </div>
+                  {students.length > 0 && (
+                    <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedManagedStudentIds(students.map(s => s.id))}
+                          className="rounded border border-slate-300 bg-white px-2 py-1 font-medium text-slate-700 hover:bg-slate-100"
+                        >
+                          全選
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedManagedStudentIds(
+                            students.filter(s => !normalizeGender((managedStudentEdits[s.id] || s).gender)).map(s => s.id)
+                          )}
+                          className="rounded border border-slate-300 bg-white px-2 py-1 font-medium text-slate-700 hover:bg-slate-100"
+                        >
+                          選未指定
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedManagedStudentIds([])}
+                          className="rounded border border-slate-300 bg-white px-2 py-1 font-medium text-slate-500 hover:bg-slate-100"
+                        >
+                          清除
+                        </button>
+                        <span className="ml-1 font-bold text-indigo-600">已選 {selectedManagedStudentIds.length} 人</span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                        <span className="text-slate-500 font-medium">批次設性別：</span>
+                        <button
+                          type="button"
+                          disabled={selectedManagedStudentIds.length === 0}
+                          onClick={() => applyBulkGenderToSelected('male')}
+                          className="rounded border border-sky-200 bg-sky-50 px-2.5 py-1 font-bold text-sky-700 hover:bg-sky-100 disabled:cursor-not-allowed disabled:opacity-45"
+                        >
+                          男生
+                        </button>
+                        <button
+                          type="button"
+                          disabled={selectedManagedStudentIds.length === 0}
+                          onClick={() => applyBulkGenderToSelected('female')}
+                          className="rounded border border-rose-200 bg-rose-50 px-2.5 py-1 font-bold text-rose-700 hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-45"
+                        >
+                          女生
+                        </button>
+                        <button
+                          type="button"
+                          disabled={selectedManagedStudentIds.length === 0}
+                          onClick={() => applyBulkGenderToSelected('')}
+                          className="rounded border border-slate-300 bg-white px-2.5 py-1 font-bold text-slate-600 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-45"
+                        >
+                          未指定
+                        </button>
+                      </div>
+                    </div>
+                  )}
                   {students.length === 0 ? (
                     <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 py-10 text-center text-sm text-slate-500">目前班級尚無學生資料。</div>
                   ) : (
-                    <div className="max-h-[420px] overflow-y-auto rounded-lg border border-slate-200">
-                      <div className="grid grid-cols-[5rem_minmax(0,1fr)_7rem] gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-500">
+                    <div className="flex-1 min-h-0 max-h-[380px] overflow-y-auto rounded-lg border border-slate-200">
+                      <div className="sticky top-0 z-10 grid grid-cols-[2.25rem_5rem_minmax(0,1fr)_7rem] items-center gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-500">
+                        <input
+                          type="checkbox"
+                          aria-label="全選學生"
+                          checked={students.length > 0 && selectedManagedStudentIds.length === students.length}
+                          onChange={(e) => setSelectedManagedStudentIds(e.target.checked ? students.map(s => s.id) : [])}
+                          className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                        />
                         <span>座號</span><span>姓名</span><span>性別</span>
                       </div>
                       {students.map(student => {
                         const edit = managedStudentEdits[student.id] || {
                           studentNumber: student.studentNumber || '', name: student.name || '', gender: normalizeGender(student.gender)
                         };
+                        const isChecked = selectedManagedStudentIds.includes(student.id);
                         return (
-                          <div key={student.id} className="grid grid-cols-[5rem_minmax(0,1fr)_7rem] items-center gap-2 border-b border-slate-100 px-3 py-2 last:border-b-0">
+                          <div key={student.id} className={`grid grid-cols-[2.25rem_5rem_minmax(0,1fr)_7rem] items-center gap-2 border-b border-slate-100 px-3 py-2 last:border-b-0 ${isChecked ? 'bg-indigo-50/40' : ''}`}>
+                            <input
+                              type="checkbox"
+                              aria-label={`選取 ${student.name}`}
+                              checked={isChecked}
+                              onChange={() => toggleManagedStudentSelection(student.id)}
+                              className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                            />
                             <input aria-label={`${student.name} 的座號`} value={edit.studentNumber} onChange={event => changeManagedStudent(student, 'studentNumber', event.target.value)} className="min-w-0 rounded-md border border-slate-300 px-2 py-1.5 text-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 outline-none" placeholder="座號" />
                             <input aria-label={`${student.name} 的姓名`} value={edit.name} onChange={event => changeManagedStudent(student, 'name', event.target.value)} className="min-w-0 rounded-md border border-slate-300 px-2 py-1.5 text-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 outline-none" placeholder="姓名" />
                             <select aria-label={`${student.name} 的性別`} value={edit.gender} onChange={event => changeManagedStudent(student, 'gender', event.target.value)} className="min-w-0 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 outline-none"><option value="">未指定</option><option value="male">男生</option><option value="female">女生</option></select>
@@ -3202,7 +3310,7 @@ function Dashboard({ user, teacherId, onLogout }) {
                       })}
                     </div>
                   )}
-                  <div className="flex justify-end gap-3 pt-1">
+                  <div className="flex shrink-0 justify-end gap-3 pt-2 border-t border-slate-100">
                     <button type="button" onClick={() => setShowAddModal(false)} className="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-lg transition">取消</button>
                     <button type="button" disabled={savingManagedStudents || students.length === 0} onClick={saveManagedStudents} className="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition shadow-md disabled:cursor-not-allowed disabled:bg-slate-400">{savingManagedStudents ? '儲存中…' : '儲存變更'}</button>
                   </div>
@@ -4726,10 +4834,10 @@ function SettingsModal({ onClose, classId, teacherUid, currentEmail, currentBack
               
               <div className="border-t border-slate-200 pt-4">
                 <h4 className="text-sm font-bold text-slate-700 mb-1 flex items-center gap-1.5"><Upload className="w-4 h-4 text-indigo-600"/> 批次匯入 / 還原資料</h4>
-                <p className="text-xs text-slate-500 mb-2">請貼上文字資料（格式：<span className="font-mono bg-slate-100 px-1 rounded">座號 姓名 總分</span>），每行一位學生。</p>
+                <p className="text-xs text-slate-500 mb-2">請貼上文字資料（格式：<span className="font-mono bg-slate-100 px-1 rounded">座號 姓名 性別 總分</span> 或 <span className="font-mono bg-slate-100 px-1 rounded">座號 姓名 總分</span>，性別可填男／女），每行一位學生。</p>
                 <textarea
                   className="w-full h-28 px-3 py-2 border rounded-lg text-xs font-mono mb-2 focus:ring-2 focus:ring-indigo-500 outline-none"
-                  placeholder={`01 王小明 10\n02 李大華 5\n...`}
+                  placeholder={`01 王小明 男 10\n02 李大華 女 5\n03 陳小安 8\n...`}
                   value={importText}
                   onChange={(e) => setImportText(e.target.value)}
                 />
