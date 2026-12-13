@@ -801,7 +801,8 @@ function StudentLogin({ onJoin, onBack }) {
 
 // --- 學生唯讀成長卡：不提供加扣分操作或歷程，僅呈現班級公開積分與成長階段。 ---
 function StudentReadOnlyCard({ student, growthThresholds }) {
-  const growthStageLabel = useContext(WebsiteStyleContext).style === 'ocean' ? OCEAN_STAGE_LABELS : GROWTH_STAGE_LABELS;
+  const isOcean = useContext(WebsiteStyleContext).style === 'ocean';
+  const growthStageLabel = isOcean ? OCEAN_STAGE_LABELS : GROWTH_STAGE_LABELS;
   const availableScore = student.availablePoints ?? student.totalPoints ?? student.points;
   const performanceScore = student.performanceTotal ?? performanceBasePointsFor(student);
   const growthStage = growthStageFor(performanceScore, growthThresholds);
@@ -809,6 +810,7 @@ function StudentReadOnlyCard({ student, growthThresholds }) {
     <article className="forest-student-card min-h-28 rounded-xl border p-2 shadow-sm" title={`${student.name}：${growthStageLabel[growthStage]}`}>
       <span className="forest-student-seat">{student.studentNumber || '#'}</span>
       <p className={`forest-student-name truncate ${isThreeCharacterName(student.name) ? 'forest-name-three' : ''}`}>{student.name}</p>
+      {isOcean && typeof student.nickname === 'string' && <div className="ocean-student-nickname">{student.nickname.trim()}</div>}
       <div className={`forest-student-score ${availableScore < 0 ? 'forest-student-score-negative' : ''}`} title={`可用 ${formatStudentCardPoints(availableScore)} / 累積 ${formatStudentCardPoints(performanceScore)}`}>
         <span className="forest-score-available" aria-label={`可用 ${formatStudentCardPoints(availableScore)}`}>{formatStudentCardPoints(availableScore)}</span>
         <span className="forest-score-divider" aria-hidden="true">/</span>
@@ -5307,7 +5309,8 @@ type CompactStudentCardProps = {
 };
 
 const CompactStudentCard = React.memo(function CompactStudentCard({ student, selected, onSelect, onShowHistory, fontScale, growthThresholds }: CompactStudentCardProps) {
-  const growthStageLabel = useContext(WebsiteStyleContext).style === 'ocean' ? OCEAN_STAGE_LABELS : GROWTH_STAGE_LABELS;
+  const isOcean = useContext(WebsiteStyleContext).style === 'ocean';
+  const growthStageLabel = isOcean ? OCEAN_STAGE_LABELS : GROWTH_STAGE_LABELS;
   const availableScore = student.availablePoints ?? student.totalPoints ?? student.points;
   const performanceScore = student.performanceTotal ?? performanceBasePointsFor(student);
   const growthStage = growthStageFor(performanceScore, growthThresholds);
@@ -5315,6 +5318,7 @@ const CompactStudentCard = React.memo(function CompactStudentCard({ student, sel
   return <div role="button" tabIndex={0} onClick={activate} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); activate(); } }} className={`forest-student-card min-h-24 rounded-xl border p-2 cursor-pointer transition shadow-sm ${selected ? 'border-indigo-500 ring-2 ring-indigo-200 bg-indigo-50' : 'border-slate-200 bg-white hover:border-indigo-300 hover:shadow-md'}`} title="點選後開啟加扣分視窗">
     <span className="forest-student-seat" style={{ fontSize: `${0.75 * fontScale}rem` }}>{student.studentNumber || '#'}</span>
     <button type="button" onClick={event => { event.stopPropagation(); onShowHistory(student); }} className={`forest-student-name truncate hover:underline focus:outline-none ${isThreeCharacterName(student.name) ? 'forest-name-three' : ''}`} style={{ fontSize: `clamp(${1.12 * fontScale}rem, ${16.8 * fontScale}cqi, ${1.44 * fontScale}rem)` }} title="查看加扣分紀錄">{student.name}</button>
+    {isOcean && typeof student.nickname === 'string' && <div className="ocean-student-nickname">{student.nickname.trim()}</div>}
     <div className={`forest-student-score ${availableScore < 0 ? 'forest-student-score-negative' : ''}`} style={{ fontSize: `clamp(${0.92 * fontScale}rem, ${13.2 * fontScale}cqi, ${1.12 * fontScale}rem)` }} title={`可用 ${formatStudentCardPoints(availableScore)} / 累積 ${formatStudentCardPoints(performanceScore)}`}>
       <span className="forest-score-available" aria-label={`可用 ${formatStudentCardPoints(availableScore)}`}>{formatStudentCardPoints(availableScore)}</span>
       <span className="forest-score-divider" aria-hidden="true">/</span>
