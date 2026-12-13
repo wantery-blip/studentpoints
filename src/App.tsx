@@ -301,6 +301,19 @@ const OCEAN_STAGE_LABELS = [
   '小丑魚家', '銀魚成群', '沙地海星', '礁縫小蝦', '海草藏馬', '海龜來訪',
   '珊瑚花園', '魟魚掠影', '日照礁谷', '夜海微光', '礁門巡遊', '萬魚歸礁',
 ];
+const SPACE_STAGE_LABELS = [
+  '火箭藍圖', '引擎組裝', '火箭成形', '發射待命', '點火升空', '環繞地球',
+  '飛向月球', '月面著陸', '月車巡遊', '月面基地', '衛星入軌', '抵達火星',
+  '火星探谷', '初見土環', '星雲探秘', '艙體對接', '環站組裝', '星際家園',
+];
+const SPACE_CARD_SKIES = [
+  '#d7f0fd', '#b6e5fe', '#b9e7fd', '#b7e3fd', '#b9e7fd', '#b4e4fe',
+  '#b2ddfd', '#b4cffd', '#afd5fd', '#b2e1fd', '#b4e3fd', '#f9c8a8',
+  '#fbcdae', '#d9bdfd', '#d1c2fc', '#cebffd', '#d2bcfc', '#cebcfc',
+];
+const SPACE_CODEX_CHAPTERS = ['火箭準備期', '升空登月期', '基地探測期', '深空探索期・最終滿級'];
+const spaceGrowthImageUrl = (stageIndex: number) =>
+  `${import.meta.env.BASE_URL}space-theme/space-growth-${String(stageIndex + 1).padStart(2, '0')}.png`;
 
 const QUOTA_HOLD_KEY = 'studentpoints_quota_hold';
 
@@ -409,8 +422,22 @@ const UIContext = createContext(null);
 const WEBSITE_STYLES = [
   { id: 'forest', label: '生命成長' },
   { id: 'ocean', label: '海洋復育' },
+  { id: 'space', label: '星際探索' },
 ] as const;
 type WebsiteStyle = typeof WEBSITE_STYLES[number]['id'];
+const stageLabels = {
+  forest: GROWTH_STAGE_LABELS,
+  ocean: OCEAN_STAGE_LABELS,
+  space: SPACE_STAGE_LABELS,
+};
+
+function spaceCardStyle(style: WebsiteStyle, stage: number): React.CSSProperties | undefined {
+  if (style !== 'space') return undefined;
+  return {
+    '--space-card-sky': SPACE_CARD_SKIES[stage],
+    '--space-card-art': `url("${spaceGrowthImageUrl(stage)}")`,
+  } as React.CSSProperties;
+}
 const WebsiteStyleContext = createContext({
   style: 'forest' as WebsiteStyle,
   changeStyle: (_value: string) => {},
@@ -801,16 +828,16 @@ function StudentLogin({ onJoin, onBack }) {
 
 // --- 學生唯讀成長卡：不提供加扣分操作或歷程，僅呈現班級公開積分與成長階段。 ---
 function StudentReadOnlyCard({ student, growthThresholds }) {
-  const isOcean = useContext(WebsiteStyleContext).style === 'ocean';
-  const growthStageLabel = isOcean ? OCEAN_STAGE_LABELS : GROWTH_STAGE_LABELS;
+  const { style } = useContext(WebsiteStyleContext);
+  const growthStageLabel = stageLabels[style];
   const availableScore = student.availablePoints ?? student.totalPoints ?? student.points;
   const performanceScore = student.performanceTotal ?? performanceBasePointsFor(student);
   const growthStage = growthStageFor(performanceScore, growthThresholds);
   return (
-    <article className="forest-student-card min-h-28 rounded-xl border p-2 shadow-sm" title={`${student.name}：${growthStageLabel[growthStage]}`}>
+    <article className="forest-student-card min-h-28 rounded-xl border p-2 shadow-sm" style={spaceCardStyle(style, growthStage)} title={`${student.name}：${growthStageLabel[growthStage]}`}>
       <span className="forest-student-seat">{student.studentNumber || '#'}</span>
       <p className={`forest-student-name truncate ${isThreeCharacterName(student.name) ? 'forest-name-three' : ''}`}>{student.name}</p>
-      {isOcean && typeof student.nickname === 'string' && <div className="ocean-student-nickname">{student.nickname.trim()}</div>}
+      {style !== 'forest' && typeof student.nickname === 'string' && <div className="ocean-student-nickname">{student.nickname.trim()}</div>}
       <div className={`forest-student-score ${availableScore < 0 ? 'forest-student-score-negative' : ''}`} title={`可用 ${formatStudentCardPoints(availableScore)} / 累積 ${formatStudentCardPoints(performanceScore)}`}>
         <span className="forest-score-available" aria-label={`可用 ${formatStudentCardPoints(availableScore)}`}>{formatStudentCardPoints(availableScore)}</span>
         <span className="forest-score-divider" aria-hidden="true">/</span>
@@ -824,16 +851,17 @@ function StudentReadOnlyCard({ student, growthThresholds }) {
 // --- 奇幻森林成長圖鑑：全班共同解鎖，1–12 階未解鎖顯示剪影，13–18 階未解鎖顯示神秘種子封印卡。 ---
 function StudentGrowthCodex({ classNameLabel, students, growthThresholds, onBack }) {
   const { style } = useContext(WebsiteStyleContext);
+  const isSpace = style === 'space';
   const stageImage = (index: number) => style === 'ocean'
     ? `${import.meta.env.BASE_URL}ocean-emoji/ocean-growth-${String(index + 1).padStart(2, '0')}.png`
-    : growthStageImageUrl(index);
+    : isSpace ? spaceGrowthImageUrl(index) : growthStageImageUrl(index);
   const milestones = useMemo(() => growthStageMilestonesFor(growthThresholds), [growthThresholds]);
   const maxClassPoints = useMemo(() => (
     students.reduce((best, student) => Math.max(best, Number(student.performanceTotal || 0)), 0)
   ), [students]);
 
   const stageEntries = useMemo(() => (
-    (style === 'ocean' ? OCEAN_STAGE_LABELS : GROWTH_STAGE_LABELS).map((name, index) => {
+    stageLabels[style].map((name, index) => {
       const minPoints = milestones[index] ?? 0;
       const unlockedStudents = students
         .filter(student => growthStageFor(student.performanceTotal, growthThresholds) >= index)
@@ -875,7 +903,7 @@ function StudentGrowthCodex({ classNameLabel, students, growthThresholds, onBack
           <div className="mx-auto mt-5 sm:mt-2 mb-3 flex h-14 w-14 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 shadow-sm">
             <BookOpen className="w-7 h-7" />
           </div>
-          <h1 className="text-2xl sm:text-3xl font-black text-slate-800 tracking-wide">奇幻森林成長圖鑑</h1>
+          <h1 className="text-2xl sm:text-3xl font-black text-slate-800 tracking-wide">{isSpace ? '星際探索成長圖鑑' : '奇幻森林成長圖鑑'}</h1>
           <p className="mt-1.5 text-sm text-slate-600">
             {classNameLabel ? `${classNameLabel}・` : ''}只要班上有任一位同學累積達標，全班圖鑑就會點亮該階段！
           </p>
@@ -889,7 +917,7 @@ function StudentGrowthCodex({ classNameLabel, students, growthThresholds, onBack
               <span className="text-emerald-700">
                 {nextLockedEntry
                   ? `距下一階（${formatPoints(nextLockedEntry.minPoints)} 分）還差 ${formatPoints(remainingToNext)} 分`
-                  : '全班已解鎖全部 18 階傳說森林！'}
+                  : isSpace ? '全班已完成全部 18 階星際探索！' : '全班已解鎖全部 18 階傳說森林！'}
               </span>
             </div>
             <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-emerald-200/70">
@@ -902,17 +930,18 @@ function StudentGrowthCodex({ classNameLabel, students, growthThresholds, onBack
         </header>
 
         <main className="mt-6 space-y-8">
-          {GROWTH_CODEX_CHAPTERS.map(chapter => {
+          {GROWTH_CODEX_CHAPTERS.map((chapter, index) => {
+            const chapterTitle = isSpace ? SPACE_CODEX_CHAPTERS[index] : chapter.title;
             const items = stageEntries.slice(chapter.range[0], chapter.range[1] + 1);
             const chapterUnlocked = items.filter(item => item.unlocked).length;
             return (
-              <section key={chapter.id} aria-label={chapter.title}>
+              <section key={chapter.id} aria-label={chapterTitle}>
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2 px-1">
                   <div className="flex items-center gap-2">
                     <span className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-black ${chapter.sealed ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'}`}>
-                      {chapter.sealed ? '✦' : '♣'}
+                      {chapter.sealed || isSpace ? '✦' : '♣'}
                     </span>
-                    <h2 className="text-base sm:text-lg font-black text-slate-800">{chapter.title}</h2>
+                    <h2 className="text-base sm:text-lg font-black text-slate-800">{chapterTitle}</h2>
                     {chapter.sealed && (
                       <span className="rounded-full bg-amber-100/90 px-2.5 py-0.5 text-xs font-bold text-amber-800">
                         神秘封印區
@@ -5309,16 +5338,16 @@ type CompactStudentCardProps = {
 };
 
 const CompactStudentCard = React.memo(function CompactStudentCard({ student, selected, onSelect, onShowHistory, fontScale, growthThresholds }: CompactStudentCardProps) {
-  const isOcean = useContext(WebsiteStyleContext).style === 'ocean';
-  const growthStageLabel = isOcean ? OCEAN_STAGE_LABELS : GROWTH_STAGE_LABELS;
+  const { style } = useContext(WebsiteStyleContext);
+  const growthStageLabel = stageLabels[style];
   const availableScore = student.availablePoints ?? student.totalPoints ?? student.points;
   const performanceScore = student.performanceTotal ?? performanceBasePointsFor(student);
   const growthStage = growthStageFor(performanceScore, growthThresholds);
   const activate = () => onSelect(student);
-  return <div role="button" tabIndex={0} onClick={activate} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); activate(); } }} className={`forest-student-card min-h-24 rounded-xl border p-2 cursor-pointer transition shadow-sm ${selected ? 'border-indigo-500 ring-2 ring-indigo-200 bg-indigo-50' : 'border-slate-200 bg-white hover:border-indigo-300 hover:shadow-md'}`} title="點選後開啟加扣分視窗">
+  return <div role="button" tabIndex={0} onClick={activate} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); activate(); } }} className={`forest-student-card min-h-24 rounded-xl border p-2 cursor-pointer transition shadow-sm ${selected ? 'border-indigo-500 ring-2 ring-indigo-200 bg-indigo-50' : 'border-slate-200 bg-white hover:border-indigo-300 hover:shadow-md'}`} style={spaceCardStyle(style, growthStage)} title="點選後開啟加扣分視窗">
     <span className="forest-student-seat" style={{ fontSize: `${0.75 * fontScale}rem` }}>{student.studentNumber || '#'}</span>
     <button type="button" onClick={event => { event.stopPropagation(); onShowHistory(student); }} className={`forest-student-name truncate hover:underline focus:outline-none ${isThreeCharacterName(student.name) ? 'forest-name-three' : ''}`} style={{ fontSize: `clamp(${1.12 * fontScale}rem, ${16.8 * fontScale}cqi, ${1.44 * fontScale}rem)` }} title="查看加扣分紀錄">{student.name}</button>
-    {isOcean && typeof student.nickname === 'string' && <div className="ocean-student-nickname">{student.nickname.trim()}</div>}
+    {style !== 'forest' && typeof student.nickname === 'string' && <div className="ocean-student-nickname">{student.nickname.trim()}</div>}
     <div className={`forest-student-score ${availableScore < 0 ? 'forest-student-score-negative' : ''}`} style={{ fontSize: `clamp(${0.92 * fontScale}rem, ${13.2 * fontScale}cqi, ${1.12 * fontScale}rem)` }} title={`可用 ${formatStudentCardPoints(availableScore)} / 累積 ${formatStudentCardPoints(performanceScore)}`}>
       <span className="forest-score-available" aria-label={`可用 ${formatStudentCardPoints(availableScore)}`}>{formatStudentCardPoints(availableScore)}</span>
       <span className="forest-score-divider" aria-hidden="true">/</span>
