@@ -34,7 +34,7 @@
   justify-self: center;
 }
 [data-website-style="ocean"] .forest-honor-sidebar .forest-honor-heading {
-  top: 8.5%;
+  top: calc(8.5% + .5rem);
   left: 20%;
   right: 20%;
   color: var(--forest-ink) !important;
