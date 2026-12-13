@@ -1,0 +1,80 @@
+:is([data-website-style="space"], [data-website-style="bakery"]) .forest-student-card {
+  --growth-card-sky: #cbe4ff;
+  --growth-card-label: color-mix(in srgb, var(--growth-card-sky) 56%, white);
+  grid-template-columns: max(1.3rem, 20%) minmax(0, 1fr) 16%;
+  grid-template-rows: auto auto auto auto;
+  row-gap: .12rem;
+  aspect-ratio: auto;
+  padding: .38rem .42rem 0 !important;
+  background: var(--growth-card-sky) !important;
+}
+
+:is([data-website-style="space"], [data-website-style="bakery"]) .forest-student-card[class*="ring-2"] {
+  border-color: var(--forest-moss) !important;
+  box-shadow: 0 0 0 2px var(--forest-sage) !important;
+}
+
+:is([data-website-style="space"], [data-website-style="bakery"]) .forest-student-card::before {
+  inset: .24rem .24rem auto auto;
+  width: min(15%, 1.6rem);
+  height: auto;
+  aspect-ratio: 1;
+  opacity: .86;
+  z-index: 1;
+  background: var(--growth-card-corner) center / contain no-repeat;
+}
+
+:is([data-website-style="space"], [data-website-style="bakery"]) .forest-student-card::after {
+  content: '';
+  position: absolute;
+  grid-area: 1 / 1 / 4 / -1;
+  inset: -.38rem -.42rem -10px;
+  z-index: 0;
+  pointer-events: none;
+  background: linear-gradient(var(--growth-card-label) 0%, var(--growth-card-label) 60%, transparent);
+}
+
+:is([data-website-style="space"], [data-website-style="bakery"]) .forest-student-card .forest-growth-plant {
+  position: static;
+  grid-area: 4 / 1 / 5 / -1;
+  width: 100%;
+  height: auto;
+  min-height: calc(74cqi + 20px);
+  transform: none;
+  align-self: stretch;
+  z-index: auto;
+  background: none;
+}
+
+:is([data-website-style="space"], [data-website-style="bakery"]) .forest-growth-plant::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--growth-card-art) center bottom / 100% auto no-repeat;
+  /* Blend the top edge of the 4:5 art back into the stage-specific sky. */
+  mask-image: linear-gradient(to top, black 92cqi, transparent 126cqi);
+}
+
+:is([data-website-style="space"], [data-website-style="bakery"]) .forest-student-seat { color: var(--forest-moss-deep); border-color: var(--forest-line); }
+
+:is([data-website-style="space"], [data-website-style="bakery"]) .forest-student-name {
+  grid-column: 2;
+  color: var(--forest-ink);
+  text-align: center;
+  font-size: min(calc(1.25rem * var(--growth-card-font-scale, 1)), 18cqi) !important;
+  white-space: nowrap;
+}
+
+:is([data-website-style="space"], [data-website-style="bakery"]) .forest-student-score {
+  grid-row: 3;
+  flex-wrap: nowrap;
+  column-gap: .16em;
+  font-size: min(calc(1.1rem * var(--growth-card-font-scale, 1)), 20cqi, var(--growth-score-fit, 14cqi)) !important;
+}
+
+:is([data-website-style="space"], [data-website-style="bakery"]) .forest-student-score > span { min-width: 0; white-space: nowrap; }
+:is([data-website-style="space"], [data-website-style="bakery"]) .forest-score-available { color: var(--growth-card-available) !important; }
+:is([data-website-style="space"], [data-website-style="bakery"]) .forest-score-performance { color: var(--growth-card-performance) !important; }
+:is([data-website-style="space"], [data-website-style="bakery"]) .forest-score-divider { color: var(--growth-card-divider); }
+:is([data-website-style="space"], [data-website-style="bakery"]) .forest-student-score-negative .forest-score-available { color: #9c2b43 !important; }

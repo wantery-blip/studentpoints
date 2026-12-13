@@ -312,8 +312,19 @@ const SPACE_CARD_SKIES = [
   '#fbcdae', '#d9bdfd', '#d1c2fc', '#cebffd', '#d3c0fd', '#d3c0fd',
 ];
 const SPACE_CODEX_CHAPTERS = ['火箭準備期', '升空登月期', '基地探測期', '深空探索期・最終滿級'];
-const spaceGrowthImageUrl = (stageIndex: number) =>
-  `${import.meta.env.BASE_URL}space-theme/space-growth-${String(stageIndex + 1).padStart(2, '0')}.png`;
+const BAKERY_STAGE_LABELS = [
+  '麵粉雞蛋', '揉捏麵團', '手工餅乾', '紙杯蛋糕', '草莓鬆餅', '甜甜圈塔',
+  '焦糖布丁', '格紋果派', '雙層蛋糕', '馬卡龍盒', '麵包小攤', '甜點餐車',
+  '森林咖啡', '花房甜點', '木馬甜屋', '午茶洋房', '糖果廣場', '糖果城堡',
+];
+const BAKERY_CODEX_CHAPTERS = ['烘焙入門', '甜點出爐', '開店試營運', '夢幻甜點街・最終滿級'];
+const BAKERY_CARD_SKIES = [
+  '#fceae2', '#fbe8e2', '#fceae2', '#fbeae3', '#fceae2', '#fcebe3',
+  '#fceae4', '#fbe9e2', '#fdebe2', '#fceae1', '#fceae3', '#fbeae4',
+  '#fce8e1', '#fbe8e3', '#fce7e2', '#fce9e3', '#f1dae7', '#fce9e2',
+];
+const illustratedGrowthImageUrl = (style: 'space' | 'bakery', stageIndex: number) =>
+  `${import.meta.env.BASE_URL}${style}-theme/${style}-growth-${String(stageIndex + 1).padStart(2, '0')}.png`;
 
 const QUOTA_HOLD_KEY = 'studentpoints_quota_hold';
 
@@ -423,22 +434,25 @@ const WEBSITE_STYLES = [
   { id: 'forest', label: '生命成長' },
   { id: 'ocean', label: '海洋復育' },
   { id: 'space', label: '星際探索' },
+  { id: 'bakery', label: '甜點烘焙坊' },
 ] as const;
 type WebsiteStyle = typeof WEBSITE_STYLES[number]['id'];
 const stageLabels = {
   forest: GROWTH_STAGE_LABELS,
   ocean: OCEAN_STAGE_LABELS,
   space: SPACE_STAGE_LABELS,
+  bakery: BAKERY_STAGE_LABELS,
 };
 
-function spaceCardStyle(style: WebsiteStyle, stage: number, availableScore: number, performanceScore: number, fontScale = 1): React.CSSProperties | undefined {
-  if (style !== 'space') return undefined;
+function illustratedCardStyle(style: WebsiteStyle, stage: number, availableScore: number, performanceScore: number, fontScale = 1): React.CSSProperties | undefined {
+  if (style !== 'space' && style !== 'bakery') return undefined;
+  const skies = style === 'bakery' ? BAKERY_CARD_SKIES : SPACE_CARD_SKIES;
   const scoreCharacters = formatStudentCardPoints(availableScore).length + formatStudentCardPoints(performanceScore).length;
   return {
-    '--space-card-sky': SPACE_CARD_SKIES[stage],
-    '--space-card-art': `url("${spaceGrowthImageUrl(stage)}")`,
-    '--space-card-font-scale': fontScale,
-    '--space-score-fit': `${165 / (scoreCharacters + 2)}cqi`,
+    '--growth-card-sky': skies[stage],
+    '--growth-card-art': `url("${illustratedGrowthImageUrl(style, stage)}")`,
+    '--growth-card-font-scale': fontScale,
+    '--growth-score-fit': `${165 / (scoreCharacters + 2)}cqi`,
   } as React.CSSProperties;
 }
 const WebsiteStyleContext = createContext({
@@ -837,7 +851,7 @@ function StudentReadOnlyCard({ student, growthThresholds }) {
   const performanceScore = student.performanceTotal ?? performanceBasePointsFor(student);
   const growthStage = growthStageFor(performanceScore, growthThresholds);
   return (
-    <article className="forest-student-card min-h-28 rounded-xl border p-2 shadow-sm" style={spaceCardStyle(style, growthStage, availableScore, performanceScore)} title={`${student.name}：${growthStageLabel[growthStage]}`}>
+    <article className="forest-student-card min-h-28 rounded-xl border p-2 shadow-sm" style={illustratedCardStyle(style, growthStage, availableScore, performanceScore)} title={`${student.name}：${growthStageLabel[growthStage]}`}>
       <span className="forest-student-seat">{student.studentNumber || '#'}</span>
       <p className={`forest-student-name truncate ${isThreeCharacterName(student.name) ? 'forest-name-three' : ''}`}>{student.name}</p>
       {style !== 'forest' && typeof student.nickname === 'string' && <div className="ocean-student-nickname">{student.nickname.trim()}</div>}
@@ -854,10 +868,14 @@ function StudentReadOnlyCard({ student, growthThresholds }) {
 // --- 奇幻森林成長圖鑑：全班共同解鎖，1–12 階未解鎖顯示剪影，13–18 階未解鎖顯示神秘種子封印卡。 ---
 function StudentGrowthCodex({ classNameLabel, students, growthThresholds, onBack }) {
   const { style } = useContext(WebsiteStyleContext);
-  const isSpace = style === 'space';
+  const codexTheme = style === 'bakery'
+    ? { title: '甜點烘焙坊成長圖鑑', chapters: BAKERY_CODEX_CHAPTERS, complete: '全班已解鎖全部 18 階甜點烘焙坊！' }
+    : style === 'space'
+      ? { title: '星際探索成長圖鑑', chapters: SPACE_CODEX_CHAPTERS, complete: '全班已完成全部 18 階星際探索！' }
+      : null;
   const stageImage = (index: number) => style === 'ocean'
     ? `${import.meta.env.BASE_URL}ocean-emoji/ocean-growth-${String(index + 1).padStart(2, '0')}.png`
-    : isSpace ? spaceGrowthImageUrl(index) : growthStageImageUrl(index);
+    : style === 'space' || style === 'bakery' ? illustratedGrowthImageUrl(style, index) : growthStageImageUrl(index);
   const milestones = useMemo(() => growthStageMilestonesFor(growthThresholds), [growthThresholds]);
   const maxClassPoints = useMemo(() => (
     students.reduce((best, student) => Math.max(best, Number(student.performanceTotal || 0)), 0)
@@ -881,6 +899,7 @@ function StudentGrowthCodex({ classNameLabel, students, growthThresholds, onBack
       return {
         index,
         stageNumber: index + 1,
+        displayNumber: style === 'bakery' ? String(index + 1).padStart(2, '0') : index + 1,
         name,
         minPoints,
         unlocked,
@@ -906,7 +925,7 @@ function StudentGrowthCodex({ classNameLabel, students, growthThresholds, onBack
           <div className="mx-auto mt-5 sm:mt-2 mb-3 flex h-14 w-14 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 shadow-sm">
             <BookOpen className="w-7 h-7" />
           </div>
-          <h1 className="text-2xl sm:text-3xl font-black text-slate-800 tracking-wide">{isSpace ? '星際探索成長圖鑑' : '奇幻森林成長圖鑑'}</h1>
+          <h1 className="text-2xl sm:text-3xl font-black text-slate-800 tracking-wide">{codexTheme?.title ?? '奇幻森林成長圖鑑'}</h1>
           <p className="mt-1.5 text-sm text-slate-600">
             {classNameLabel ? `${classNameLabel}・` : ''}只要班上有任一位同學累積達標，全班圖鑑就會點亮該階段！
           </p>
@@ -920,7 +939,7 @@ function StudentGrowthCodex({ classNameLabel, students, growthThresholds, onBack
               <span className="text-emerald-700">
                 {nextLockedEntry
                   ? `距下一階（${formatPoints(nextLockedEntry.minPoints)} 分）還差 ${formatPoints(remainingToNext)} 分`
-                  : isSpace ? '全班已完成全部 18 階星際探索！' : '全班已解鎖全部 18 階傳說森林！'}
+                  : codexTheme?.complete ?? '全班已解鎖全部 18 階傳說森林！'}
               </span>
             </div>
             <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-emerald-200/70">
@@ -934,7 +953,7 @@ function StudentGrowthCodex({ classNameLabel, students, growthThresholds, onBack
 
         <main className="mt-6 space-y-8">
           {GROWTH_CODEX_CHAPTERS.map((chapter, index) => {
-            const chapterTitle = isSpace ? SPACE_CODEX_CHAPTERS[index] : chapter.title;
+            const chapterTitle = codexTheme?.chapters[index] ?? chapter.title;
             const items = stageEntries.slice(chapter.range[0], chapter.range[1] + 1);
             const chapterUnlocked = items.filter(item => item.unlocked).length;
             return (
@@ -942,7 +961,7 @@ function StudentGrowthCodex({ classNameLabel, students, growthThresholds, onBack
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2 px-1">
                   <div className="flex items-center gap-2">
                     <span className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-black ${chapter.sealed ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'}`}>
-                      {chapter.sealed || isSpace ? '✦' : '♣'}
+                      {chapter.sealed || codexTheme ? '✦' : '♣'}
                     </span>
                     <h2 className="text-base sm:text-lg font-black text-slate-800">{chapterTitle}</h2>
                     {chapter.sealed && (
@@ -964,7 +983,7 @@ function StudentGrowthCodex({ classNameLabel, students, growthThresholds, onBack
                         >
                           <div className="flex items-center justify-between gap-1 text-xs font-bold">
                             <span className={`rounded-full px-2 py-0.5 ${entry.isFinalStage ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100/90 text-emerald-800'}`}>
-                              {entry.isFinalStage ? '最終滿級' : `第 ${entry.stageNumber} 階`}
+                              {entry.isFinalStage && style !== 'bakery' ? '最終滿級' : `第 ${entry.displayNumber} 階`}
                             </span>
                             <span className="text-slate-500">{formatPoints(entry.minPoints)} 分</span>
                           </div>
@@ -974,7 +993,7 @@ function StudentGrowthCodex({ classNameLabel, students, growthThresholds, onBack
                               className="forest-codex-tree-img"
                               style={{ backgroundImage: `url('${stageImage(entry.index)}')` }}
                               role="img"
-                              aria-label={`第 ${entry.stageNumber} 階：${entry.name}`}
+                              aria-label={`第 ${entry.displayNumber} 階：${entry.name}`}
                             />
                           </div>
 
@@ -1018,7 +1037,7 @@ function StudentGrowthCodex({ classNameLabel, students, growthThresholds, onBack
                         >
                           <div className="flex items-center justify-between gap-1 text-xs font-bold">
                             <span className="rounded-full bg-white/15 px-2 py-0.5 text-amber-200">
-                              {entry.isFinalStage ? '最終滿級' : `第 ${entry.stageNumber} 階`}
+                              {entry.isFinalStage && style !== 'bakery' ? '最終滿級' : `第 ${entry.displayNumber} 階`}
                             </span>
                             <span className="inline-flex items-center gap-1 text-amber-200/95">
                               <Lock className="w-3 h-3" /> {formatPoints(entry.minPoints)} 分
@@ -1068,7 +1087,7 @@ function StudentGrowthCodex({ classNameLabel, students, growthThresholds, onBack
                       >
                         <div className="flex items-center justify-between gap-1 text-xs font-bold">
                           <span className="rounded-full bg-slate-200/80 px-2 py-0.5 text-slate-600">
-                            第 {entry.stageNumber} 階
+                            第 {entry.displayNumber} 階
                           </span>
                           <span className="inline-flex items-center gap-1 text-slate-500">
                             <Lock className="w-3 h-3" /> {formatPoints(entry.minPoints)} 分解鎖
@@ -1584,6 +1603,53 @@ function PendingTeacherApproval({ user, onLogout }) {
 }
 
 // --- 教師管理主控台 (Dashboard) ---
+function TeacherHonorBoard({ topStudents, honorFontScale }) {
+  return (
+    <aside className="forest-honor-section forest-honor-sidebar" style={{
+      '--forest-honor-frame': `url("${honorBoardFrameUrl}")`,
+      '--forest-honor-gold': `url("${honorGoldMedalUrl}")`,
+      '--forest-honor-silver': `url("${honorSilverMedalUrl}")`,
+      '--forest-honor-bronze': `url("${honorBronzeMedalUrl}")`,
+      '--honor-font-scale': honorFontScale,
+    } as React.CSSProperties}>
+      <h3 className="forest-honor-heading text-sm font-bold text-slate-500 uppercase mb-3 flex items-center justify-center gap-2">
+        累積表現榜
+      </h3>
+      <div className="forest-honor-list grid grid-cols-1 gap-2">
+        {topStudents.length === 0 ? (
+          <div className="col-span-full text-center py-6 text-slate-400 bg-white rounded-xl border border-dashed border-slate-300">
+            此班級尚無學生資料
+          </div>
+        ) : (
+          topStudents.map((s, index) => (
+            <div
+              key={s.id}
+              className={`forest-honor-card relative p-1.5 rounded-lg border shadow-sm flex flex-col items-center justify-center text-center overflow-hidden transition hover:shadow-md
+                ${index === 0 ? 'bg-gradient-to-br from-yellow-50 to-white border-yellow-200 ring-1 ring-yellow-200' :
+                  index === 1 ? 'bg-gradient-to-br from-slate-50 to-white border-slate-200' :
+                  index === 2 ? 'bg-gradient-to-br from-orange-50 to-white border-orange-200' : 'bg-white border-slate-100'}`}
+              style={{ height: '5rem' }}
+            >
+              <div className={`absolute top-0 left-0 px-1.5 py-0.5 font-bold rounded-br z-10 leading-none shadow-sm
+                ${index === 0 ? 'bg-yellow-400 text-yellow-900' :
+                  index === 1 ? 'bg-slate-300 text-slate-700' :
+                  index === 2 ? 'bg-orange-300 text-orange-800' : 'bg-slate-100 text-slate-500'}`}>
+                <span style={{ fontSize: `${0.5625 * honorFontScale}rem` }}>{index + 1}</span>
+              </div>
+              <div className={`mt-3 mb-0.5 font-bold text-slate-800 truncate w-full px-0.5 ${isThreeCharacterName(s.name) ? 'forest-name-three' : ''}`} style={{ fontSize: `${0.75 * honorFontScale}rem` }}>
+                {s.name}
+              </div>
+              <div className={`font-black leading-none ${s.performanceTotal >= 0 ? 'text-indigo-600' : 'text-red-500'}`} style={{ fontSize: `${1 * honorFontScale}rem` }}>
+                {formatStudentCardPoints(s.performanceTotal)}
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+    </aside>
+  );
+}
+
 function Dashboard({ user, teacherId, onLogout }) {
   const { notify, askConfirm, reportQuotaError } = useUI();
 
@@ -3025,47 +3091,7 @@ function Dashboard({ user, teacherId, onLogout }) {
         <>
           <div className="forest-workspace animate-fade-in-up">
           {/* 左欄：Top 9 榮譽榜。 */}
-          <aside className="forest-honor-section forest-honor-sidebar" style={{
-            '--forest-honor-frame': `url("${honorBoardFrameUrl}")`,
-            '--forest-honor-gold': `url("${honorGoldMedalUrl}")`,
-            '--forest-honor-silver': `url("${honorSilverMedalUrl}")`,
-            '--forest-honor-bronze': `url("${honorBronzeMedalUrl}")`,
-          } as React.CSSProperties}>
-            <h3 className="forest-honor-heading text-sm font-bold text-slate-500 uppercase mb-3 flex items-center justify-center gap-2">
-              累積表現榜
-            </h3>
-            <div className="forest-honor-list grid grid-cols-1 gap-2">
-              {topStudents.length === 0 ? (
-                <div className="col-span-full text-center py-6 text-slate-400 bg-white rounded-xl border border-dashed border-slate-300">
-                  此班級尚無學生資料
-                </div>
-              ) : (
-                topStudents.map((s, index) => (
-                  <div 
-                    key={s.id} 
-                    className={`forest-honor-card relative p-1.5 rounded-lg border shadow-sm flex flex-col items-center justify-center text-center overflow-hidden transition hover:shadow-md
-                      ${index === 0 ? 'bg-gradient-to-br from-yellow-50 to-white border-yellow-200 ring-1 ring-yellow-200' : 
-                        index === 1 ? 'bg-gradient-to-br from-slate-50 to-white border-slate-200' : 
-                        index === 2 ? 'bg-gradient-to-br from-orange-50 to-white border-orange-200' : 'bg-white border-slate-100'}`}
-                    style={{ height: '5rem' }}
-                  >
-                    <div className={`absolute top-0 left-0 px-1.5 py-0.5 font-bold rounded-br z-10 leading-none shadow-sm
-                      ${index === 0 ? 'bg-yellow-400 text-yellow-900' : 
-                        index === 1 ? 'bg-slate-300 text-slate-700' : 
-                        index === 2 ? 'bg-orange-300 text-orange-800' : 'bg-slate-100 text-slate-500'}`}>
-                      <span style={{ fontSize: `${0.5625 * honorFontScale}rem` }}>{index + 1}</span>
-                    </div>
-                    <div className={`mt-3 mb-0.5 font-bold text-slate-800 truncate w-full px-0.5 ${isThreeCharacterName(s.name) ? 'forest-name-three' : ''}`} style={{ fontSize: `${0.75 * honorFontScale}rem` }}>
-                      {s.name}
-                    </div>
-                    <div className={`font-black leading-none ${s.performanceTotal >= 0 ? 'text-indigo-600' : 'text-red-500'}`} style={{ fontSize: `${1 * honorFontScale}rem` }}>
-                      {formatStudentCardPoints(s.performanceTotal)}
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </aside>
+          <TeacherHonorBoard topStudents={topStudents} honorFontScale={honorFontScale} />
 
           <main className="forest-main-workspace min-w-0">
           {/* 切換顯示：列表模式 vs 小組模式 */}
@@ -5347,7 +5373,7 @@ const CompactStudentCard = React.memo(function CompactStudentCard({ student, sel
   const performanceScore = student.performanceTotal ?? performanceBasePointsFor(student);
   const growthStage = growthStageFor(performanceScore, growthThresholds);
   const activate = () => onSelect(student);
-  return <div role="button" tabIndex={0} onClick={activate} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); activate(); } }} className={`forest-student-card min-h-24 rounded-xl border p-2 cursor-pointer transition shadow-sm ${selected ? 'border-indigo-500 ring-2 ring-indigo-200 bg-indigo-50' : 'border-slate-200 bg-white hover:border-indigo-300 hover:shadow-md'}`} style={spaceCardStyle(style, growthStage, availableScore, performanceScore, fontScale)} title="點選後開啟加扣分視窗">
+  return <div role="button" tabIndex={0} onClick={activate} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); activate(); } }} className={`forest-student-card min-h-24 rounded-xl border p-2 cursor-pointer transition shadow-sm ${selected ? 'border-indigo-500 ring-2 ring-indigo-200 bg-indigo-50' : 'border-slate-200 bg-white hover:border-indigo-300 hover:shadow-md'}`} style={illustratedCardStyle(style, growthStage, availableScore, performanceScore, fontScale)} title="點選後開啟加扣分視窗">
     <span className="forest-student-seat" style={{ fontSize: `${0.75 * fontScale}rem` }}>{student.studentNumber || '#'}</span>
     <button type="button" onClick={event => { event.stopPropagation(); onShowHistory(student); }} className={`forest-student-name truncate hover:underline focus:outline-none ${isThreeCharacterName(student.name) ? 'forest-name-three' : ''}`} style={{ fontSize: `clamp(${1.12 * fontScale}rem, ${16.8 * fontScale}cqi, ${1.44 * fontScale}rem)` }} title="查看加扣分紀錄">{student.name}</button>
     {style !== 'forest' && typeof student.nickname === 'string' && <div className="ocean-student-nickname">{student.nickname.trim()}</div>}

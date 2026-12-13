@@ -1,0 +1,169 @@
+[data-website-style="bakery"] {
+  --forest-moss: #86502e;
+  --forest-moss-deep: #56301f;
+  --forest-sage: #deb699;
+  --forest-sage-pale: #f9e8d9;
+  --forest-paper: #fff3e9;
+  --forest-ink: #48291f;
+  --forest-line: #e5c9b2;
+  --forest-shadow: 0 6px 20px rgb(101 54 34 / .10);
+  --growth-card-corner: url('/bakery-theme/student-card-strawberry-top-right.png');
+  --growth-card-available: #85420d;
+  --growth-card-performance: #245d4d;
+  --growth-card-divider: #6c524b;
+}
+
+[data-website-style="bakery"] .forest-dashboard {
+  background: var(--forest-paper) url('/bakery-theme/dashboard.png') center / cover no-repeat fixed;
+}
+
+[data-website-style="bakery"] .forest-topbar {
+  isolation: isolate;
+  border: 1px solid var(--forest-line) !important;
+  border-radius: 15px !important;
+  background: #ffefe5 !important;
+}
+
+[data-website-style="bakery"] .forest-topbar::before,
+[data-website-style="bakery"] .forest-topbar::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: min(22%, 12rem);
+  z-index: 0;
+  opacity: .32;
+  pointer-events: none;
+  background: url('/bakery-theme/topbar.png') left center / auto 100% no-repeat;
+}
+
+[data-website-style="bakery"] .forest-topbar::after {
+  inset: 0 0 0 auto;
+  background-position: right center;
+}
+
+[data-website-style="bakery"] .forest-brand-copy {
+  padding-left: 2.3rem;
+  background: var(--growth-card-corner) left center / 1.8rem auto no-repeat;
+}
+
+[data-website-style="bakery"] .forest-brand-subtitle { color: #785742; }
+
+[data-website-style="bakery"] .forest-topbar button[class*="bg-indigo-600"],
+[data-website-style="bakery"] .forest-topbar button[class*="bg-emerald-600"] {
+  border: 1px solid var(--forest-line) !important;
+  background: #fff8ef !important;
+  color: var(--forest-moss-deep) !important;
+}
+
+[data-website-style="bakery"] .forest-topbar button:hover { border-color: var(--forest-moss) !important; }
+
+[data-website-style="bakery"] .forest-student-grid,
+[data-website-style="bakery"] .forest-group-grid,
+[data-website-style="bakery"] .forest-student-honor {
+  background: rgb(255 247 237 / .86) !important;
+}
+
+[data-website-style="bakery"] .forest-group-card,
+[data-website-style="bakery"] .forest-student-dashboard .forest-class-header,
+[data-website-style="bakery"] .forest-student-login-card,
+[data-website-style="bakery"] .forest-student-guide header {
+  background: rgb(255 250 243 / .96) !important;
+}
+
+[data-website-style="bakery"] .forest-group-card > div:first-child,
+[data-website-style="bakery"] .forest-group-card-footer { background: var(--forest-sage-pale) !important; }
+[data-website-style="bakery"] .forest-class-header::after { content: none; }
+[data-website-style="bakery"] .forest-student-login-card::before { content: '🧁'; }
+
+[data-website-style="bakery"] .forest-honor-sidebar {
+  --bakery-board: url('/bakery-theme/honor.png');
+  width: 100%;
+  max-width: 24rem;
+  justify-self: center;
+  padding: 0 !important;
+  background: none !important;
+  container-type: inline-size;
+}
+
+/* Frame master 793×1983. Cut at y=415 (below plaque) and y=1715 (above trim). */
+[data-website-style="bakery"] .forest-honor-sidebar .forest-honor-heading {
+  position: relative;
+  inset: auto;
+  aspect-ratio: 793 / 415;
+  padding: 12cqi 19% 0;
+  transform: none;
+  color: #fff5e7 !important;
+  font-size: clamp(.94rem, 7cqi, 1.3rem) !important;
+  text-shadow: 0 1px 2px #391d13;
+  text-align: center;
+  white-space: nowrap;
+  background: var(--bakery-board) center top / 100% 477.83% no-repeat;
+}
+
+[data-website-style="bakery"] .forest-honor-sidebar .forest-honor-list {
+  padding: .35rem 12%;
+  background: var(--bakery-board) center 60.76% / 100% 152.54% no-repeat;
+}
+
+[data-website-style="bakery"] .forest-honor-sidebar::after {
+  content: '';
+  display: block;
+  aspect-ratio: 793 / 268;
+  background: var(--bakery-board) center bottom / 100% 739.93% no-repeat;
+}
+
+[data-website-style="bakery"] .forest-honor-card {
+  border-color: var(--forest-line) !important;
+  background: rgb(255 249 240 / .95) !important;
+}
+
+[data-website-style="bakery"] .forest-honor-sidebar .forest-honor-card:nth-child(-n+3) {
+  grid-template-columns: clamp(1.6rem, 12cqi, 2.3rem) minmax(0, 1fr) auto;
+  padding-inline: .24rem !important;
+}
+
+[data-website-style="bakery"] .forest-honor-sidebar .forest-honor-card > div:nth-child(2) {
+  font-size: clamp(.68rem, calc(.83rem * var(--honor-font-scale, 1)), 1.328rem) !important;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+[data-website-style="bakery"] .forest-honor-sidebar .forest-honor-card > div:nth-child(3) {
+  font-size: clamp(.7rem, calc(.82rem * var(--honor-font-scale, 1)), 1.312rem) !important;
+  color: var(--growth-card-performance) !important;
+}
+
+[data-website-style="bakery"] .forest-honor-sidebar .forest-honor-card > div.text-red-500 { color: #9c2b43 !important; }
+
+[data-website-style="bakery"] .forest-honor-card:nth-child(1) { --bakery-medal: url('/bakery-theme/honor-medal-gold.png'); }
+[data-website-style="bakery"] .forest-honor-card:nth-child(2) { --bakery-medal: url('/bakery-theme/honor-medal-silver.png'); }
+[data-website-style="bakery"] .forest-honor-card:nth-child(3) { --bakery-medal: url('/bakery-theme/honor-medal-bronze.png'); }
+
+[data-website-style="bakery"] .forest-honor-list .forest-honor-card:nth-child(-n+3) > div:first-child,
+[data-website-style="bakery"] .forest-student-honor .forest-honor-card:nth-child(-n+3) > div:first-child {
+  background: var(--bakery-medal) center / contain no-repeat !important;
+  border: 0;
+  color: #492a1a !important;
+  text-shadow: 0 1px 1px #fff8;
+}
+
+[data-website-style="bakery"] .forest-honor-list .forest-honor-card:nth-child(-n+3) > div:first-child {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+}
+
+[data-website-style="bakery"] .forest-honor-list .forest-honor-card:nth-child(1) > div:first-child span {
+  inset: 0;
+  transform: none;
+}
+
+[data-website-style="bakery"] .forest-codex-stage-art { background: #fae9de; }
+[data-website-style="bakery"] .forest-codex-tree-img {
+  height: 100%;
+  transform: translateX(-50%);
+  background-size: 100% auto;
+}
+[data-website-style="bakery"] .forest-codex-tree-silhouette { filter: grayscale(1) brightness(.64) opacity(.55); }
+[data-website-style="bakery"] .forest-codex-unlocked { border-color: var(--forest-line); background: #fff9f0; }
+[data-website-style="bakery"] .forest-codex-final { background: #fff1df; }

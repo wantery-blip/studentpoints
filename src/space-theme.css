@@ -6,6 +6,10 @@
   --forest-paper: #edf5ff;
   --forest-ink: #14284c;
   --forest-line: #abc6e8;
+  --growth-card-corner: url('/space-theme/student-card-planet-top-right.png');
+  --growth-card-available: #81450a;
+  --growth-card-performance: #1c4c81;
+  --growth-card-divider: #4b638a;
   --forest-shadow: 0 8px 24px rgb(31 62 114 / .12);
 }
 
@@ -130,87 +134,6 @@
   inset: 0;
   transform: none;
 }
-
-[data-website-style="space"] .forest-student-card {
-  --space-card-sky: #cbe4ff;
-  --space-card-label: color-mix(in srgb, var(--space-card-sky) 56%, white);
-  grid-template-columns: max(1.3rem, 20%) minmax(0, 1fr) 16%;
-  grid-template-rows: auto auto auto auto;
-  row-gap: .12rem;
-  aspect-ratio: auto;
-  padding: .38rem .42rem 0 !important;
-  background: var(--space-card-sky) !important;
-}
-
-[data-website-style="space"] .forest-student-card[class*="ring-2"] {
-  border-color: var(--forest-moss) !important;
-  box-shadow: 0 0 0 2px var(--forest-sage) !important;
-}
-
-[data-website-style="space"] .forest-student-card::before {
-  inset: .24rem .24rem auto auto;
-  width: min(15%, 1.6rem);
-  height: auto;
-  aspect-ratio: 1;
-  opacity: .86;
-  z-index: 1;
-  background: url('/space-theme/student-card-planet-top-right.png') center / contain no-repeat;
-}
-
-[data-website-style="space"] .forest-student-card::after {
-  content: '';
-  position: absolute;
-  grid-area: 1 / 1 / 4 / -1;
-  inset: -.38rem -.42rem -10px;
-  z-index: 0;
-  pointer-events: none;
-  background: linear-gradient(var(--space-card-label) 0%, var(--space-card-label) 60%, transparent);
-}
-
-[data-website-style="space"] .forest-student-card .forest-growth-plant {
-  position: static;
-  grid-area: 4 / 1 / 5 / -1;
-  width: 100%;
-  height: auto;
-  min-height: calc(74cqi + 20px);
-  transform: none;
-  align-self: stretch;
-  z-index: auto;
-  background: none;
-}
-
-[data-website-style="space"] .forest-growth-plant::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background: var(--space-card-art) center bottom / 100% auto no-repeat;
-  /* Blend the top edge of the 4:5 art back into the stage-specific sky. */
-  mask-image: linear-gradient(to top, black 92cqi, transparent 126cqi);
-}
-
-[data-website-style="space"] .forest-student-seat { color: #193966; border-color: #abc6e8; }
-
-[data-website-style="space"] .forest-student-name {
-  grid-column: 2;
-  color: #14284c;
-  text-align: center;
-  font-size: min(calc(1.25rem * var(--space-card-font-scale, 1)), 18cqi) !important;
-  white-space: nowrap;
-}
-
-[data-website-style="space"] .forest-student-score {
-  grid-row: 3;
-  flex-wrap: nowrap;
-  column-gap: .16em;
-  font-size: min(calc(1.1rem * var(--space-card-font-scale, 1)), 20cqi, var(--space-score-fit, 14cqi)) !important;
-}
-
-[data-website-style="space"] .forest-student-score > span { min-width: 0; white-space: nowrap; }
-[data-website-style="space"] .forest-score-available { color: #81450a !important; }
-[data-website-style="space"] .forest-score-performance { color: #1c4c81 !important; }
-[data-website-style="space"] .forest-score-divider { color: #4b638a; }
-[data-website-style="space"] .forest-student-score-negative .forest-score-available { color: #9c2b43 !important; }
 
 [data-website-style="space"] .forest-codex-stage-art { background: #dbe7ff; }
 [data-website-style="space"] .forest-codex-tree-img {
