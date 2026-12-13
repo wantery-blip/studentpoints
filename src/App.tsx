@@ -309,7 +309,7 @@ const SPACE_STAGE_LABELS = [
 const SPACE_CARD_SKIES = [
   '#d7f0fd', '#b6e5fe', '#b9e7fd', '#b7e3fd', '#b9e7fd', '#b4e4fe',
   '#b2ddfd', '#b4cffd', '#afd5fd', '#b2e1fd', '#b4e3fd', '#f9c8a8',
-  '#fbcdae', '#d9bdfd', '#d1c2fc', '#cebffd', '#d2bcfc', '#cebcfc',
+  '#fbcdae', '#d9bdfd', '#d1c2fc', '#cebffd', '#d3c0fd', '#d3c0fd',
 ];
 const SPACE_CODEX_CHAPTERS = ['火箭準備期', '升空登月期', '基地探測期', '深空探索期・最終滿級'];
 const spaceGrowthImageUrl = (stageIndex: number) =>
