@@ -323,8 +323,28 @@ const BAKERY_CARD_SKIES = [
   '#fceae4', '#fbe9e2', '#fdebe2', '#fceae1', '#fceae3', '#fbeae4',
   '#fce8e1', '#fbe8e3', '#fce7e2', '#fce9e3', '#f1dae7', '#fce9e2',
 ];
-const illustratedGrowthImageUrl = (style: 'space' | 'bakery', stageIndex: number) =>
+const MAGIC_STAGE_LABELS = [
+  '金羽筆記', '翠玉魔藥', '星願魔杖', '符文寶典', '紫晶魔環', '紫帽梟鳥',
+  '飛天掃帚', '煉金魔釜', '星花溫室', '鐘樓書院', '星象儀台', '紫晶靈樹',
+  '幻彩角獸', '熾焰鳳凰', '冰晶雪殿', '抱月星龍', '浮空聖塔', '天空學園',
+];
+const MAGIC_CARD_SKIES = [
+  '#f3ecfe', '#e3f5f3', '#f1e8fe', '#faf0e1', '#ebe3fe', '#e6f0fc',
+  '#eee6fc', '#f5e7fa', '#e4f4ec', '#e4ecfb', '#e2ebfa', '#ece3fc',
+  '#f8e9f6', '#fcebd8', '#dff1fe', '#d8defb', '#dfd9fb', '#eae0fc',
+];
+const MAGIC_CODEX_CHAPTERS = ['見習準備期', '法術修煉期', '學院探索期', '傳說幻獸期・最終滿級'];
+const illustratedGrowthImageUrl = (style: 'space' | 'bakery' | 'magic', stageIndex: number) =>
   `${import.meta.env.BASE_URL}${style}-theme/${style}-growth-${String(stageIndex + 1).padStart(2, '0')}.png`;
+const magicThemeCssVars = {
+  '--magic-dashboard': `url("${import.meta.env.BASE_URL}magic-theme/dashboard.png")`,
+  '--magic-topbar': `url("${import.meta.env.BASE_URL}magic-theme/topbar.png")`,
+  '--magic-honor-board': `url("${import.meta.env.BASE_URL}magic-theme/honor.png")`,
+  '--magic-medal-gold': `url("${import.meta.env.BASE_URL}magic-theme/honor-medal-gold.png")`,
+  '--magic-medal-silver': `url("${import.meta.env.BASE_URL}magic-theme/honor-medal-silver.png")`,
+  '--magic-medal-bronze': `url("${import.meta.env.BASE_URL}magic-theme/honor-medal-bronze.png")`,
+  '--magic-card-corner': `url("${import.meta.env.BASE_URL}magic-theme/student-card-star-top-right.png")`,
+} as React.CSSProperties;
 
 const QUOTA_HOLD_KEY = 'studentpoints_quota_hold';
 
@@ -435,6 +455,7 @@ const WEBSITE_STYLES = [
   { id: 'ocean', label: '海洋復育' },
   { id: 'space', label: '星際探索' },
   { id: 'bakery', label: '甜點烘焙坊' },
+  { id: 'magic', label: '魔法學院' },
 ] as const;
 type WebsiteStyle = typeof WEBSITE_STYLES[number]['id'];
 const stageLabels = {
@@ -442,17 +463,28 @@ const stageLabels = {
   ocean: OCEAN_STAGE_LABELS,
   space: SPACE_STAGE_LABELS,
   bakery: BAKERY_STAGE_LABELS,
+  magic: MAGIC_STAGE_LABELS,
 };
 
 function illustratedCardStyle(style: WebsiteStyle, stage: number, availableScore: number, performanceScore: number, fontScale = 1): React.CSSProperties | undefined {
-  if (style !== 'space' && style !== 'bakery') return undefined;
-  const skies = style === 'bakery' ? BAKERY_CARD_SKIES : SPACE_CARD_SKIES;
+  if (style !== 'space' && style !== 'bakery' && style !== 'magic') return undefined;
+  const skies = style === 'bakery' ? BAKERY_CARD_SKIES : style === 'magic' ? MAGIC_CARD_SKIES : SPACE_CARD_SKIES;
   const scoreCharacters = formatStudentCardPoints(availableScore).length + formatStudentCardPoints(performanceScore).length;
+  const artUrl = `url("${illustratedGrowthImageUrl(style, stage)}")`;
+  const scoreFit = `${165 / (scoreCharacters + 2)}cqi`;
+  if (style === 'magic') {
+    return {
+      '--space-card-sky': skies[stage],
+      '--space-card-art': artUrl,
+      '--space-card-font-scale': fontScale,
+      '--space-score-fit': scoreFit,
+    } as React.CSSProperties;
+  }
   return {
     '--growth-card-sky': skies[stage],
-    '--growth-card-art': `url("${illustratedGrowthImageUrl(style, stage)}")`,
+    '--growth-card-art': artUrl,
     '--growth-card-font-scale': fontScale,
-    '--growth-score-fit': `${165 / (scoreCharacters + 2)}cqi`,
+    '--growth-score-fit': scoreFit,
   } as React.CSSProperties;
 }
 const WebsiteStyleContext = createContext({
@@ -637,7 +669,11 @@ export default function App() {
   return (
     <UIContext.Provider value={uiValue}>
       <WebsiteStyleContext.Provider value={{ style: websiteStyle, changeStyle }}>
-      <div data-website-style={websiteStyle} className="forest-app min-h-screen bg-slate-100 font-sans text-slate-800 relative">
+      <div
+        data-website-style={websiteStyle}
+        style={websiteStyle === 'magic' ? magicThemeCssVars : undefined}
+        className="forest-app min-h-screen bg-slate-100 font-sans text-slate-800 relative"
+      >
         {!isOnline && (
           <div className="sticky top-0 z-[110] bg-amber-500 px-4 py-2 text-center text-sm font-medium text-amber-950">
             目前離線：資料會在重新連線後同步；請勿關閉尚未完成的操作。
@@ -865,17 +901,19 @@ function StudentReadOnlyCard({ student, growthThresholds }) {
   );
 }
 
-// --- 奇幻森林成長圖鑑：全班共同解鎖，1–12 階未解鎖顯示剪影，13–18 階未解鎖顯示神秘種子封印卡。 ---
+// --- 成長圖鑑：全班共同解鎖，1–12 階未解鎖顯示剪影，13–18 階未解鎖顯示神秘封印卡。 ---
 function StudentGrowthCodex({ classNameLabel, students, growthThresholds, onBack }) {
   const { style } = useContext(WebsiteStyleContext);
   const codexTheme = style === 'bakery'
     ? { title: '甜點烘焙坊成長圖鑑', chapters: BAKERY_CODEX_CHAPTERS, complete: '全班已解鎖全部 18 階甜點烘焙坊！' }
-    : style === 'space'
-      ? { title: '星際探索成長圖鑑', chapters: SPACE_CODEX_CHAPTERS, complete: '全班已完成全部 18 階星際探索！' }
-      : null;
+    : style === 'magic'
+      ? { title: '魔法學院成長圖鑑', chapters: MAGIC_CODEX_CHAPTERS, complete: '全班已完成全部 18 階魔法學院！' }
+      : style === 'space'
+        ? { title: '星際探索成長圖鑑', chapters: SPACE_CODEX_CHAPTERS, complete: '全班已完成全部 18 階星際探索！' }
+        : null;
   const stageImage = (index: number) => style === 'ocean'
     ? `${import.meta.env.BASE_URL}ocean-emoji/ocean-growth-${String(index + 1).padStart(2, '0')}.png`
-    : style === 'space' || style === 'bakery' ? illustratedGrowthImageUrl(style, index) : growthStageImageUrl(index);
+    : style === 'space' || style === 'bakery' || style === 'magic' ? illustratedGrowthImageUrl(style, index) : growthStageImageUrl(index);
   const milestones = useMemo(() => growthStageMilestonesFor(growthThresholds), [growthThresholds]);
   const maxClassPoints = useMemo(() => (
     students.reduce((best, student) => Math.max(best, Number(student.performanceTotal || 0)), 0)

@@ -58,6 +58,9 @@ flowchart TD
 | `src/App.tsx` | 所有 React 頁面、元件、圖片路徑常數與字級設定 | 僅換圖檔時**免改**；若改圖檔名、成長階數或文案才需改 |
 | `public/forest-assets/` | 教師主控台背景、頂欄枝葉、榮譽榜木牌與金銀銅獎牌、學生卡角落枝葉 | **必換** |
 | `public/forest-assets/growth-stages-18/` | **現行正式使用的 18 階段成長樹圖檔**（`01`～`18`） | **必換** |
+| `public/ocean-emoji/`、`src/ocean-theme.css` | 「海洋復育」主題全套素材與樣式 | 獨立主題（免動） |
+| `public/space-theme/`、`src/space-theme.css` | 「星際探索」主題全套素材與樣式 | 獨立主題（免動） |
+| `public/magic-theme/`、`src/magic-theme.css` | 「魔法學院」Q 版手遊圖鑑風主題全套 25 張素材與樣式 | 獨立主題（免動） |
 | `public/reward-cards/` | 抽獎卡與學生獎勵說明頁的 17 張獎卡圖 | 選換（若連獎卡一起換主題） |
 | `public/draw-card.html` | 獨立靜態抽獎頁（自帶獨立 CSS 與備用 SVG，不吃 `src/index.css`） | 選換（若連抽獎頁一起換風格） |
 | `firestore.rules`、`apps-script/Code.gs` | 資料庫權限與 Google 試算表備份 | **不可動** |
