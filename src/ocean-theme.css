@@ -26,11 +26,40 @@
 [data-website-style="ocean"] .forest-topbar::before { left: 0; right: auto; }
 [data-website-style="ocean"] .forest-topbar::after { right: 0; background-position: right center; }
 [data-website-style="ocean"] .forest-honor-sidebar {
-  background-image: url('/ocean-emoji/honor.png') !important;
+  /* The PNG has transparent bands above and below the frame. */
+  background: url('/ocean-emoji/honor.png') center 50% / 100% 152% no-repeat !important;
+  padding: 6rem 16% 5.75rem !important;
+  width: 100%;
+  max-width: 28rem;
+  justify-self: center;
 }
 [data-website-style="ocean"] .forest-honor-sidebar .forest-honor-heading {
+  top: 8.5%;
+  left: 20%;
+  right: 20%;
   color: var(--forest-ink) !important;
   text-shadow: none;
+  font-size: clamp(.95rem, 3.5vw, 1.22rem) !important;
+  white-space: nowrap;
+}
+[data-website-style="ocean"] .forest-honor-sidebar .forest-honor-card {
+  background: rgba(239, 251, 250, .9) !important;
+  border-color: var(--forest-line) !important;
+}
+[data-website-style="ocean"] .forest-honor-sidebar .forest-honor-card:nth-child(-n+3) {
+  grid-template-columns: 2.3rem minmax(0, 1fr) auto;
+  padding-inline: .35rem !important;
+}
+@media (max-width: 1023px) {
+  [data-website-style="ocean"] .forest-honor-sidebar {
+    /* Percentage padding is relative to the workspace, not the capped panel. */
+    padding-inline: min(16%, 4.48rem) !important;
+  }
+}
+@media (max-width: 639px) {
+  [data-website-style="ocean"] .forest-honor-sidebar {
+    padding-block: 6.5rem 6rem !important;
+  }
 }
 [data-website-style="ocean"] .forest-student-card::before {
   background-image: url('/ocean-emoji/student-card-coral-top-right.png');
