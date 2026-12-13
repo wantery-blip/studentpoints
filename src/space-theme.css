@@ -134,7 +134,7 @@
 [data-website-style="space"] .forest-student-card {
   --space-card-sky: #cbe4ff;
   --space-card-label: color-mix(in srgb, var(--space-card-sky) 56%, white);
-  grid-template-columns: minmax(1.35rem, 23%) minmax(0, 1fr) minmax(.85rem, 16%);
+  grid-template-columns: max(1.3rem, 20%) minmax(0, 1fr) 16%;
   grid-template-rows: auto auto auto auto;
   row-gap: .12rem;
   aspect-ratio: auto;
@@ -189,36 +189,24 @@
   mask-image: linear-gradient(to top, black 92cqi, transparent 126cqi);
 }
 
-[data-website-style="space"] .forest-student-seat { align-self: start; color: #193966; border-color: #abc6e8; }
+[data-website-style="space"] .forest-student-seat { color: #193966; border-color: #abc6e8; }
 
 [data-website-style="space"] .forest-student-name {
   grid-column: 2;
   color: #14284c;
   text-align: center;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  font-size: min(calc(1.25rem * var(--space-card-font-scale, 1)), 18cqi) !important;
+  white-space: nowrap;
 }
 
-@container (max-width: 112px) {
-  [data-website-style="space"] .forest-student-seat { position: absolute; inset: .24rem auto auto .24rem; }
-  [data-website-style="space"] .forest-student-name {
-    grid-column: 1 / -1;
-    margin-top: 1.55rem;
-    width: calc(100% + .4rem);
-    margin-inline: -.2rem;
-    letter-spacing: 0;
-  }
-  [data-website-style="space"] .forest-student-score {
-    width: calc(100% + .4rem);
-    max-width: none;
-    margin-inline: -.2rem;
-    column-gap: .12rem;
-  }
-  [data-website-style="space"] .forest-student-score .forest-score-available { flex-basis: 100%; }
+[data-website-style="space"] .forest-student-score {
+  grid-row: 3;
+  flex-wrap: nowrap;
+  column-gap: .16em;
+  font-size: min(calc(1.1rem * var(--space-card-font-scale, 1)), 20cqi, var(--space-score-fit, 14cqi)) !important;
 }
 
-[data-website-style="space"] .forest-student-score { grid-row: 3; }
-[data-website-style="space"] .forest-student-score > span { min-width: 0; overflow-wrap: anywhere; white-space: normal; }
+[data-website-style="space"] .forest-student-score > span { min-width: 0; white-space: nowrap; }
 [data-website-style="space"] .forest-score-available { color: #81450a !important; }
 [data-website-style="space"] .forest-score-performance { color: #1c4c81 !important; }
 [data-website-style="space"] .forest-score-divider { color: #4b638a; }

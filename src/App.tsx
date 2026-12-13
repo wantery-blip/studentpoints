@@ -431,11 +431,14 @@ const stageLabels = {
   space: SPACE_STAGE_LABELS,
 };
 
-function spaceCardStyle(style: WebsiteStyle, stage: number): React.CSSProperties | undefined {
+function spaceCardStyle(style: WebsiteStyle, stage: number, availableScore: number, performanceScore: number, fontScale = 1): React.CSSProperties | undefined {
   if (style !== 'space') return undefined;
+  const scoreCharacters = formatStudentCardPoints(availableScore).length + formatStudentCardPoints(performanceScore).length;
   return {
     '--space-card-sky': SPACE_CARD_SKIES[stage],
     '--space-card-art': `url("${spaceGrowthImageUrl(stage)}")`,
+    '--space-card-font-scale': fontScale,
+    '--space-score-fit': `${165 / (scoreCharacters + 2)}cqi`,
   } as React.CSSProperties;
 }
 const WebsiteStyleContext = createContext({
@@ -834,7 +837,7 @@ function StudentReadOnlyCard({ student, growthThresholds }) {
   const performanceScore = student.performanceTotal ?? performanceBasePointsFor(student);
   const growthStage = growthStageFor(performanceScore, growthThresholds);
   return (
-    <article className="forest-student-card min-h-28 rounded-xl border p-2 shadow-sm" style={spaceCardStyle(style, growthStage)} title={`${student.name}：${growthStageLabel[growthStage]}`}>
+    <article className="forest-student-card min-h-28 rounded-xl border p-2 shadow-sm" style={spaceCardStyle(style, growthStage, availableScore, performanceScore)} title={`${student.name}：${growthStageLabel[growthStage]}`}>
       <span className="forest-student-seat">{student.studentNumber || '#'}</span>
       <p className={`forest-student-name truncate ${isThreeCharacterName(student.name) ? 'forest-name-three' : ''}`}>{student.name}</p>
       {style !== 'forest' && typeof student.nickname === 'string' && <div className="ocean-student-nickname">{student.nickname.trim()}</div>}
@@ -5344,7 +5347,7 @@ const CompactStudentCard = React.memo(function CompactStudentCard({ student, sel
   const performanceScore = student.performanceTotal ?? performanceBasePointsFor(student);
   const growthStage = growthStageFor(performanceScore, growthThresholds);
   const activate = () => onSelect(student);
-  return <div role="button" tabIndex={0} onClick={activate} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); activate(); } }} className={`forest-student-card min-h-24 rounded-xl border p-2 cursor-pointer transition shadow-sm ${selected ? 'border-indigo-500 ring-2 ring-indigo-200 bg-indigo-50' : 'border-slate-200 bg-white hover:border-indigo-300 hover:shadow-md'}`} style={spaceCardStyle(style, growthStage)} title="點選後開啟加扣分視窗">
+  return <div role="button" tabIndex={0} onClick={activate} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); activate(); } }} className={`forest-student-card min-h-24 rounded-xl border p-2 cursor-pointer transition shadow-sm ${selected ? 'border-indigo-500 ring-2 ring-indigo-200 bg-indigo-50' : 'border-slate-200 bg-white hover:border-indigo-300 hover:shadow-md'}`} style={spaceCardStyle(style, growthStage, availableScore, performanceScore, fontScale)} title="點選後開啟加扣分視窗">
     <span className="forest-student-seat" style={{ fontSize: `${0.75 * fontScale}rem` }}>{student.studentNumber || '#'}</span>
     <button type="button" onClick={event => { event.stopPropagation(); onShowHistory(student); }} className={`forest-student-name truncate hover:underline focus:outline-none ${isThreeCharacterName(student.name) ? 'forest-name-three' : ''}`} style={{ fontSize: `clamp(${1.12 * fontScale}rem, ${16.8 * fontScale}cqi, ${1.44 * fontScale}rem)` }} title="查看加扣分紀錄">{student.name}</button>
     {style !== 'forest' && typeof student.nickname === 'string' && <div className="ocean-student-nickname">{student.nickname.trim()}</div>}
