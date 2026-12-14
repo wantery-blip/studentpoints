@@ -69,31 +69,33 @@
   container-type: inline-size;
 }
 
-/* The 793x1983 frame is sliced at y=495 and y=1758 so owl plaque & base stay proportional. */
+/* Slice the 793 × 1983 frame at y=410 and y=1840, close to the plaque and base. */
 [data-website-style="magic"] .forest-honor-sidebar .forest-honor-heading {
   position: relative;
   inset: auto;
-  aspect-ratio: 793 / 495;
-  padding: 30.8cqi 20% 0;
+  aspect-ratio: 793 / 410;
+  /* Center the title at y=286, in the middle of the plaque. */
+  padding: calc(162 / 793 * 100cqi) 20% 0;
   transform: none;
   text-align: center;
   text-shadow: none;
   color: #36235e !important;
   font-size: clamp(.9rem, 7cqi, 1.25rem) !important;
   white-space: nowrap;
-  background: var(--magic-honor-board) center top / 100% 400.61% no-repeat;
+  background: var(--magic-honor-board) center top / 100% calc(1983 / 410 * 100%) no-repeat;
 }
 
 [data-website-style="magic"] .forest-honor-sidebar .forest-honor-list {
-  padding: .35rem 18%;
-  background: var(--magic-honor-board) center 68.75% / 100% 157.01% no-repeat;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  padding: .35rem 18.5%;
+  background: var(--magic-honor-board) center calc(410 / 553 * 100%) / 100% calc(1983 / 1430 * 100%) no-repeat;
 }
 
 [data-website-style="magic"] .forest-honor-sidebar::after {
   content: '';
   display: block;
-  aspect-ratio: 793 / 225;
-  background: var(--magic-honor-board) center bottom / 100% 881.33% no-repeat;
+  aspect-ratio: 793 / 143;
+  background: var(--magic-honor-board) center bottom / 100% calc(1983 / 143 * 100%) no-repeat;
 }
 
 [data-website-style="magic"] .forest-honor-card {
@@ -104,6 +106,17 @@
 [data-website-style="magic"] .forest-honor-sidebar .forest-honor-card:nth-child(-n+3) {
   grid-template-columns: clamp(1.75rem, 13cqi, 2.35rem) minmax(0, 1fr) auto;
   padding-inline: .24rem !important;
+}
+
+[data-website-style="magic"] .forest-honor-sidebar .forest-honor-card:nth-child(n+4) {
+  grid-template-columns: clamp(1.1rem, 8cqi, 1.5rem) minmax(0, 1fr);
+  padding-inline: clamp(.2rem, 1.3cqi, .4rem) !important;
+}
+
+[data-website-style="magic"] .forest-honor-sidebar .forest-honor-card:nth-child(n+4) > div:first-child {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
 }
 
 [data-website-style="magic"] .forest-honor-list .forest-honor-card:nth-child(-n+3) > div:first-child,
