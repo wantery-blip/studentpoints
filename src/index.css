@@ -760,7 +760,7 @@ body {
   padding: 0 .25rem !important;
   text-align: center !important;
   color: var(--forest-ink) !important;
-  font-size: .95rem !important;
+  font-size: 1.075rem !important;
   font-weight: 800 !important;
   letter-spacing: .2em;
 }
@@ -769,7 +769,7 @@ body {
   justify-self: end;
   text-align: right !important;
   color: #55745b !important;
-  font-size: .88rem !important;
+  font-size: .98rem !important;
   font-weight: 700 !important;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;

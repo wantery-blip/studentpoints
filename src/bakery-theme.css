@@ -118,18 +118,20 @@
 }
 
 [data-website-style="bakery"] .forest-honor-sidebar .forest-honor-card:nth-child(-n+3) {
+  --bakery-honor-name-size: .93rem;
+  --bakery-honor-score-size: .92rem;
   grid-template-columns: clamp(1.6rem, 12cqi, 2.3rem) minmax(0, 1fr) auto;
   padding-inline: .24rem !important;
 }
 
 [data-website-style="bakery"] .forest-honor-sidebar .forest-honor-card > div:nth-child(2) {
-  font-size: clamp(.68rem, calc(.83rem * var(--honor-font-scale, 1)), 1.328rem) !important;
+  font-size: clamp(.68rem, calc(var(--bakery-honor-name-size, .83rem) * var(--honor-font-scale, 1)), 1.328rem) !important;
   white-space: normal;
   overflow-wrap: anywhere;
 }
 
 [data-website-style="bakery"] .forest-honor-sidebar .forest-honor-card > div:nth-child(3) {
-  font-size: clamp(.7rem, calc(.82rem * var(--honor-font-scale, 1)), 1.312rem) !important;
+  font-size: clamp(.7rem, calc(var(--bakery-honor-score-size, .82rem) * var(--honor-font-scale, 1)), 1.312rem) !important;
   color: var(--growth-card-performance) !important;
 }
 
