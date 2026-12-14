@@ -1674,7 +1674,7 @@ function TeacherHonorBoard({ topStudents, honorFontScale }) {
                   index === 2 ? 'bg-orange-300 text-orange-800' : 'bg-slate-100 text-slate-500'}`}>
                 <span style={{ fontSize: `${0.5625 * honorFontScale}rem` }}>{index + 1}</span>
               </div>
-              <div className={`mt-3 mb-0.5 font-bold text-slate-800 truncate w-full px-0.5 ${isThreeCharacterName(s.name) ? 'forest-name-three' : ''}`} style={{ fontSize: `${0.75 * honorFontScale}rem` }}>
+              <div className="mt-3 mb-0.5 font-bold text-slate-800 truncate w-full px-0.5" style={{ fontSize: `${0.75 * honorFontScale}rem` }}>
                 {s.name}
               </div>
               <div className={`font-black leading-none ${s.performanceTotal >= 0 ? 'text-indigo-600' : 'text-red-500'}`} style={{ fontSize: `${1 * honorFontScale}rem` }}>

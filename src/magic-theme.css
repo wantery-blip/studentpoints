@@ -109,7 +109,8 @@
 }
 
 [data-website-style="magic"] .forest-honor-sidebar .forest-honor-card:nth-child(n+4) {
-  grid-template-columns: clamp(1.1rem, 8cqi, 1.5rem) minmax(0, 1fr);
+  grid-template-columns: clamp(1.1rem, 6.5cqi, 1.5rem) minmax(0, 1fr);
+  column-gap: .1rem;
   padding-inline: clamp(.2rem, 1.3cqi, .4rem) !important;
 }
 
