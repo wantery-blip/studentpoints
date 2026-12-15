@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>班級排行榜</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #f5f0e2; color: #254234; margin: 0; }
+  main { max-width: 40rem; margin: auto; padding: 1.25rem; }
+  table { width: 100%; border-collapse: collapse; background: #fffdf6; font-size: 1.35rem; text-align: center; }
+  th, td { padding: .5rem; border-bottom: 1px solid #dbe1d0; }
+</style>
+<main>
+  <h1>班級排行榜</h1>
+  <p id="status" role="status">正在載入分數…</p>
+  <table><thead><tr><th scope="col">名次</th><th scope="col">分數</th></tr></thead><tbody id="rows"></tbody></table>
+</main>
+<script>
+  const status = document.getElementById('status');
+  const rows = document.getElementById('rows');
+  const format = new Intl.NumberFormat('zh-TW', { maximumFractionDigits: 2 });
+  async function refresh() {
+    try {
+      const response = await fetch('/rankings', { cache: 'no-store' });
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      rows.replaceChildren(...data.map(({ rank, points }) => {
+        const row = document.createElement('tr');
+        row.insertCell().textContent = String(rank);
+        row.insertCell().textContent = format.format(points);
+        return row;
+      }));
+      status.textContent = data.length ? '' : '目前沒有排名。';
+    } catch {
+      status.textContent = '無法更新分數，稍後會重新連線。';
+    } finally {
+      setTimeout(refresh, 30000);
+    }
+  }
+  refresh();
+</script>
+</html>
