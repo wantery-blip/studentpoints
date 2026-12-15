@@ -48,4 +48,19 @@ test('Firestore-backed lookup isolates standings, history and draw records', {
   await assert.rejects(store.records(session), { status: 401 });
   await assert.rejects(lookup.login(login), { status: 401 });
   assert.equal((await lookup.login({ ...login, code: newCode })).standing.rank, 2);
+  const rows = [
+    { id: 'one', name: '甲', studentNumber: '1', code: 'abc_1', credential: await lookupDigest('abc_1') },
+    { id: 'two', name: '乙', studentNumber: '2', code: 'abc-2', credential: await lookupDigest('abc-2') }
+  ];
+  await assert.rejects(store.issueBatch('another-teacher', 'room', rows, 'reset'), { status: 403 });
+  const generated = await store.issueBatch('teacher', 'room', rows, 'generate');
+  assert.deepEqual(generated.skipped, ['one']);
+  assert.deepEqual(generated.issued.map(row => row.id), ['two']);
+  assert.equal((await lookup.login({ ...login, code: newCode })).standing.name, '甲');
+  await assert.rejects(store.issueBatch('teacher', 'room', [rows[0], { ...rows[1], name: '不符' }], 'reset'), { status: 409 });
+  assert.equal((await lookup.login({ ...login, code: newCode })).standing.name, '甲');
+  const reset = await store.issueBatch('teacher', 'room', rows, 'reset');
+  assert.equal(reset.issued.length, 2);
+  await assert.rejects(lookup.login({ ...login, code: newCode }), { status: 401 });
+  assert.equal((await lookup.login({ ...login, code: 'abc_1' })).standing.name, '甲');
 });

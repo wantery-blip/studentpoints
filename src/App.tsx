@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, createContext, useContext } from 'react';
 import { createPortal } from 'react-dom';
+import { BulkStudentCodes } from './BulkStudentCodes';
 import { IssueStudentCode, requestStudentApi, StudentLookup, studentApiUrl } from './StudentLookup';
 import { initializeApp } from 'firebase/app';
 import { 
@@ -2776,10 +2777,14 @@ function Dashboard({ user, teacherId, onLogout }) {
               >
                 編輯資料
               </button>
+              <button type="button" onClick={() => setAddTab('codes')} className="flex-1 py-3 text-sm font-medium text-emerald-800">查詢碼</button>
             </div>
 
             <div className={`p-5 sm:p-6 ${addTab === 'edit' ? 'flex flex-1 min-h-0 flex-col' : 'overflow-y-auto'}`}>
-              {addTab === 'single' ? (
+              {addTab === 'codes' ? (
+                <BulkStudentCodes key={selectedClassId} students={students} classId={selectedClassId} className={selectedClass?.name || ''}
+                  getToken={() => auth.currentUser.getIdToken()} />
+              ) : addTab === 'single' ? (
                 <form onSubmit={handleAddStudent}>
                   <div className="space-y-4">
                     <div>

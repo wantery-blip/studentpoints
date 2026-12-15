@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { classStandings, createStudentLookup, lookupDigest, newLookupCode, studentSessions } from '../server/student-access.mjs';
+import { classStandings, createStudentLookup, lookupDigest, newLookupCode, studentSessions, validLookupCode } from '../server/student-access.mjs';
+
+test('lookup codes support five characters and retain existing long codes', () => {
+  assert.equal(validLookupCode('abc_1'), true);
+  assert.equal(validLookupCode('a-123'), true);
+  assert.equal(validLookupCode('1234'), false);
+  assert.equal(validLookupCode('abc 空'), false);
+  assert.equal(validLookupCode('a'.repeat(64)), true);
+  assert.match(newLookupCode(), /^[A-HJ-NP-Z2-9]{6}$/);
+});
 
 test('student login returns only that student, including rank and group contribution', async () => {
   const code = newLookupCode();

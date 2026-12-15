@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, randomInt, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 
 const derive = promisify(scrypt);
@@ -21,11 +21,12 @@ export function normalizeLogin(classCode, seat) {
 }
 
 export function newLookupCode() {
-  return randomBytes(16).toString('base64url');
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  return Array.from({ length: 6 }, () => alphabet[randomInt(alphabet.length)]).join('');
 }
 
 export function validLookupCode(code) {
-  return typeof code === 'string' && /^[A-Za-z0-9_-]{16,64}$/.test(code);
+  return typeof code === 'string' && /^[A-Za-z0-9_-]{5,64}$/.test(code);
 }
 
 export async function lookupDigest(code, salt = randomBytes(16).toString('hex')) {

@@ -10,7 +10,7 @@ async function readBody(request) {
   let body = '';
   for await (const part of request) {
     body += part;
-    if (Buffer.byteLength(body) > 8192) throw new AccessError(413, '請求過大。');
+    if (Buffer.byteLength(body) > 65536) throw new AccessError(413, '請求過大。');
   }
   try {
     const result = JSON.parse(body || '{}');

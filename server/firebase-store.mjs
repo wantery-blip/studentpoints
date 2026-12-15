@@ -8,6 +8,38 @@ export function firebaseStore(db, namespace) {
     data,
     credentialRef,
     async credential(id) { return (await credentialRef(id).get()).data(); },
+    async authorizeClass(uid, classId) {
+      const [teacher, room] = await db.getAll(data.collection('teachers').doc(uid), data.collection('classes').doc(classId));
+      if (!teacher.exists || !room.exists || teacher.data().teacherId !== room.data().teacherId) {
+        throw new AccessError(403, '沒有此班級的發碼權限。');
+      }
+    },
+    async issueBatch(uid, classId, rows, mode) {
+      return db.runTransaction(async tx => {
+        const [teacher, room, ...snapshots] = await tx.getAll(
+          data.collection('teachers').doc(uid), data.collection('classes').doc(classId),
+          ...rows.flatMap(row => [data.collection('student_points').doc(row.id), credentialRef(row.id)])
+        );
+        if (!teacher.exists || !room.exists || teacher.data().teacherId !== room.data().teacherId) {
+          throw new AccessError(403, '沒有此班級的發碼權限。');
+        }
+        const issued = [];
+        const skipped = [];
+        for (let i = 0; i < rows.length; i++) {
+          const student = snapshots[i * 2].data();
+          const previous = snapshots[i * 2 + 1];
+          const row = rows[i];
+          if (student?.classId !== classId || String(student.studentNumber ?? '') !== row.studentNumber ||
+            student.name !== row.name || !row.studentNumber) {
+            throw new AccessError(409, '名單已變更或資料不符，請重新核對後發碼。');
+          }
+          if (mode === 'generate' && previous.exists) { skipped.push(row.id); continue; }
+          tx.set(credentialRef(row.id), { ...row.credential, classId });
+          issued.push({ id: row.id, studentNumber: student.studentNumber, name: student.name, code: row.code });
+        }
+        return { issued, skipped, classCode: room.data().classCode || '' };
+      });
+    },
     async records({ classId, studentId, version }) {
       return db.runTransaction(async tx => {
         const [credential, student] = await tx.getAll(credentialRef(studentId), data.collection('student_points').doc(studentId));

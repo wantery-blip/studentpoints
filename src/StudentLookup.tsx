@@ -68,7 +68,7 @@ export function StudentLookup({ onBack, renderRecords }: {
         {access ? <>
           <h2 className="font-bold">更改專屬查詢碼</h2>
           <label className="block">目前查詢碼<input className={inputStyle} name="currentCode" type="password" autoComplete="current-password" maxLength={64} required /></label>
-          <label className="block">新查詢碼（16–64 位英數字、連字號或底線）<input className={inputStyle} name="newCode" type="password" autoComplete="new-password" minLength={16} maxLength={64} required /></label>
+          <label className="block">新查詢碼（5–64 位英數字、連字號或底線）<input className={inputStyle} name="newCode" type="password" autoComplete="new-password" minLength={5} maxLength={64} required /></label>
           <label className="block">再次輸入新查詢碼<input className={inputStyle} name="confirmCode" type="password" autoComplete="new-password" maxLength={64} required /></label>
         </> : <>
           <label className="block">班級代碼<input className={inputStyle} name="classCode" autoComplete="off" maxLength={32} required /></label>
