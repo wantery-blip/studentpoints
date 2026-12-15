@@ -759,6 +759,67 @@
         max-width: 280px;
       }
     }
+
+    .student-draw .reward-card-title {
+      overflow-wrap: anywhere;
+    }
+
+    .student-draw .reward-card-desc {
+      max-height: 35%;
+      overflow: auto;
+      overflow-wrap: anywhere;
+    }
+
+    .student-draw .reward-card-illustration {
+      min-height: 0;
+    }
+
+    @media (max-width: 500px) {
+      .student-draw header {
+        padding: 10px 12px;
+      }
+
+      .student-draw .title-wrap {
+        gap: 6px;
+      }
+
+      .student-draw .title-text {
+        font-size: 1.6rem;
+        letter-spacing: 2px;
+      }
+
+      .student-draw main {
+        gap: 12px;
+        padding: 10px 12px 16px;
+      }
+
+      .student-draw .left-panel,
+      .student-draw .right-panel {
+        padding: 12px;
+        border-radius: 24px;
+      }
+
+      .student-draw .machine-stage {
+        max-width: 208px;
+      }
+
+      .student-draw .spin-btn {
+        padding: 8px 16px;
+      }
+
+      .student-draw .card-display-area {
+        min-height: 0;
+      }
+
+      .student-draw .card-stage {
+        max-width: 252px;
+      }
+
+      .student-draw .history-bar {
+        margin-top: 10px;
+        padding: 6px 10px;
+      }
+    }
   </style>
 </head>
 <body>
@@ -2138,6 +2199,7 @@
     // 初始化
     initDomeBalls();
     if (studentDrawMode) {
+      document.body.classList.add('student-draw');
       adminBtn.hidden = true;
       adminBtn.style.display = 'none';
       spinBtn.disabled = true;

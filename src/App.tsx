@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback, createContext, useContext } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, createContext, useContext } from 'react';
 import { createPortal } from 'react-dom';
 import { initializeApp } from 'firebase/app';
 import { 
@@ -40,6 +40,7 @@ import {
   User, 
   Lock, 
   Plus, 
+  Minus,
   Trash2, 
   Award, 
   LogOut, 
@@ -1526,6 +1527,15 @@ function LoginPage({ onGoToStudent }) {
             {isRegistering ? '註冊教師帳號' : '教師登入系統'}
           </h1>
           <p className="text-slate-500 text-sm mt-2">學生優良點數管理平台</p>
+          {!isRegistering && (
+            <button
+              type="button"
+              onClick={onGoToStudent}
+              className="mt-4 inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-50 px-4 py-2.5 text-sm font-bold text-emerald-700 transition hover:bg-emerald-100 focus-visible:ring-2 focus-visible:ring-emerald-500"
+            >
+              <Search className="w-4 h-4" aria-hidden="true" /> 學生查分（使用班級代碼）
+            </button>
+          )}
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-6">
@@ -1629,7 +1639,7 @@ function LoginPage({ onGoToStudent }) {
           }} className="text-xs text-indigo-600 hover:underline">忘記密碼？寄送重設連結</button>
         </div>
 
-        <div className="mt-6 pt-6 border-t border-slate-100 text-center space-y-4">
+        <div className="mt-6 pt-6 border-t border-slate-100 text-center">
           <button
             onClick={() => {
               const nextIsRegistering = !isRegistering;
@@ -1644,15 +1654,6 @@ function LoginPage({ onGoToStudent }) {
           >
             {isRegistering ? '返回登入' : '申請教師帳號'}
           </button>
-          
-          {!isRegistering && (
-            <button
-              onClick={onGoToStudent}
-              className="w-full bg-emerald-50 text-emerald-700 font-bold py-2.5 rounded-lg hover:bg-emerald-100 transition flex items-center justify-center gap-2"
-            >
-              <Search className="w-4 h-4" /> 我是學生 (查成績)
-            </button>
-          )}
         </div>
       </div>
     </div>
@@ -5546,15 +5547,38 @@ function StudentDrawModal({ student, session, onDraw, onActivity, onClose }: {
   onClose: () => void;
 }) {
   const frameRef = useRef<HTMLIFrameElement>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
   const pending = useRef(false);
   const savedCard = useRef<StudentDrawCard | null>(null);
   const [busy, setBusy] = useState(false);
   const [finished, setFinished] = useState(false);
   const [error, setError] = useState('');
+  const [viewport, setViewport] = useState({ width: 0, height: 0 });
+  const [zoom, setZoom] = useState(100);
   const handleDraw = useRef(onDraw);
   handleDraw.current = onDraw;
   const activity = useRef(onActivity);
   activity.current = onActivity;
+
+  useLayoutEffect(() => {
+    const element = viewportRef.current;
+    if (!element) return;
+    const measure = () => setViewport({ width: element.clientWidth, height: element.clientHeight });
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    measure();
+    return () => observer.disconnect();
+  }, []);
+
+  const wideFit = Math.min(viewport.width / 1040, viewport.height / 720);
+  const tallFit = Math.min(viewport.width / 480, viewport.height / 900);
+  const tall = tallFit > wideFit;
+  const frameWidth = tall ? 480 : 1040;
+  const frameHeight = tall ? 900 : 720;
+  // 手動縮放以符合視窗的比例為基準，換方向後仍保留相對倍率。
+  const scale = (tall ? tallFit : wideFit) * zoom / 100;
+  const scaledWidth = Math.floor(frameWidth * scale);
+  const scaledHeight = Math.floor(frameHeight * scale);
 
   const post = (type: string, card: StudentDrawCard | null = null) =>
     frameRef.current?.contentWindow?.postMessage({ type, card }, window.location.origin);
@@ -5607,25 +5631,51 @@ function StudentDrawModal({ student, session, onDraw, onActivity, onClose }: {
   return createPortal(
     <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/55 p-2 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="student-draw-title">
       <div className="flex h-full max-h-[54rem] w-full max-w-6xl flex-col overflow-hidden rounded-xl bg-white">
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-4 py-2 text-amber-950">
-          <div className="min-w-0">
+        <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-amber-200 bg-amber-50 px-3 py-2 text-amber-950 sm:px-4">
+          <div className="min-w-0 grow basis-40">
             <h3 className="truncate font-bold" id="student-draw-title">{student.studentNumber || '未編號'}　{student.name} · 兌點抽卡</h3>
             <p className="text-xs" role="status">{busy ? '正在儲存抽卡結果…' : finished
               ? `已扣 ${session.cost} 點，獎卡已記錄`
               : `轉動扭蛋需扣 ${session.cost} 點 · 目前可用 ${formatPoints(student.availablePoints)} 點`}</p>
           </div>
-          <button autoFocus type="button" disabled={busy} onClick={() => { if (!pending.current) onClose(); }}
-            className="shrink-0 rounded border border-amber-300 px-3 py-1.5 text-sm font-bold hover:bg-amber-100 disabled:opacity-40">
-            {finished ? '返回班級' : '關閉'}
-          </button>
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            <div role="group" aria-label="抽獎畫面縮放" className="flex items-center rounded-lg border border-amber-300 bg-white">
+              <button type="button" aria-label="縮小抽獎畫面" disabled={zoom <= 60} onClick={() => setZoom(current => current - 20)}
+                className="grid h-9 w-9 place-items-center rounded-l-lg hover:bg-amber-100 disabled:opacity-35">
+                <Minus className="h-4 w-4" aria-hidden="true" />
+              </button>
+              <span aria-live="polite" className="w-10 text-center text-xs font-bold tabular-nums">{zoom}%</span>
+              <button type="button" aria-label="放大抽獎畫面" disabled={zoom >= 180} onClick={() => setZoom(current => current + 20)}
+                className="grid h-9 w-9 place-items-center rounded-r-lg hover:bg-amber-100 disabled:opacity-35">
+                <Plus className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+            <button type="button" onClick={() => setZoom(100)} disabled={zoom === 100}
+              className="h-9 whitespace-nowrap rounded-lg border border-amber-300 bg-white px-2.5 text-xs font-bold hover:bg-amber-100 disabled:bg-amber-100/65">
+              符合視窗
+            </button>
+            <button autoFocus type="button" disabled={busy} onClick={() => { if (!pending.current) onClose(); }}
+              className="h-9 whitespace-nowrap rounded-lg border border-amber-300 px-3 text-sm font-bold hover:bg-amber-100 disabled:opacity-40">
+              {finished ? '返回班級' : '關閉'}
+            </button>
+          </div>
         </div>
         {error && <p role="alert" className="shrink-0 bg-red-50 px-4 py-2 text-sm text-red-800">{error}</p>}
-        <iframe ref={frameRef} className="min-h-0 w-full flex-1 border-0" title="學生兌點扭蛋機"
-          src={`${import.meta.env.BASE_URL}draw-card.html?mode=student-draw`}
-          onLoad={() => {
-            if (savedCard.current) post('student-draw-restore', savedCard.current);
-            else if (!pending.current) post('student-draw-ready');
-          }} />
+        <div ref={viewportRef} className="min-h-0 flex-1 overflow-hidden bg-[#fff9e6]">
+          <div className="h-full w-full overflow-auto">
+            <div className="grid min-h-full min-w-full place-items-center" style={{ width: scaledWidth, height: scaledHeight }}>
+              <div className="relative overflow-hidden" style={{ width: scaledWidth, height: scaledHeight }}>
+                <iframe ref={frameRef} className="absolute left-0 top-0 block origin-top-left border-0" title="學生兌點扭蛋機"
+                  style={{ width: frameWidth, height: frameHeight, transform: `scale(${scale})` }}
+                  src={`${import.meta.env.BASE_URL}draw-card.html?mode=student-draw`}
+                  onLoad={() => {
+                    if (savedCard.current) post('student-draw-restore', savedCard.current);
+                    else if (!pending.current) post('student-draw-ready');
+                  }} />
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
     </div>, document.body
   );
