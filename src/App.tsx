@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, createContext, useContext } from 'react';
 import { createPortal } from 'react-dom';
+import { IssueStudentCode, StudentLookup, studentApiUrl } from './StudentLookup';
 import { initializeApp } from 'firebase/app';
 import { 
   connectAuthEmulator,
@@ -804,7 +805,9 @@ export default function App() {
         )}
 
         {/* 路由切換：學生查分系統 vs 教師系統 */}
-        {viewMode === 'student-dashboard' ? (
+        {viewMode === 'student-personal' ? (
+          <StudentLookup onBack={() => setViewMode('teacher')} />
+        ) : viewMode === 'student-dashboard' ? (
           <StudentDashboard 
             classId={studentViewClassId} 
             onBack={() => setViewMode('student-login')}
@@ -827,7 +830,8 @@ export default function App() {
           />
         ) : !isLoggedIn ? (
           <LoginPage
-            onGoToStudent={() => setViewMode('student-login')}
+            onGoToStudent={() => setViewMode(studentApiUrl ? 'student-personal' : 'student-login')}
+            studentLabel={studentApiUrl ? '學生個人查詢' : '學生查分（使用班級代碼）'}
           />
         ) : (
           <Dashboard 
@@ -1456,7 +1460,7 @@ function StudentRewardGuide({ classId, onBack }) {
 }
 
 // --- 教師登入與註冊頁面 ---
-function LoginPage({ onGoToStudent }) {
+function LoginPage({ onGoToStudent, studentLabel }) {
   const { notify } = useUI();
   const [isRegistering, setIsRegistering] = useState(false);
   const [inputId, setInputId] = useState(() => readLocal(REMEMBERED_TEACHER_EMAIL_KEY));
@@ -1533,7 +1537,7 @@ function LoginPage({ onGoToStudent }) {
               onClick={onGoToStudent}
               className="mt-4 inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-50 px-4 py-2.5 text-sm font-bold text-emerald-700 transition hover:bg-emerald-100 focus-visible:ring-2 focus-visible:ring-emerald-500"
             >
-              <Search className="w-4 h-4" aria-hidden="true" /> 學生查分（使用班級代碼）
+              <Search className="w-4 h-4" aria-hidden="true" /> {studentLabel}
             </button>
           )}
         </div>
@@ -5468,14 +5472,15 @@ function StudentHistoryModal({ student, classId, onRevertEntry, onClose }) {
   }, [classId, student?.id, showDraws]);
 
   return <StudentRecordsView student={student} tab={tab} onTabChange={setTab} onClose={onClose}
-    entries={loading ? null : entries} error={error} draws={draws} drawError={drawError} onRevertEntry={onRevertEntry} />;
+    entries={loading ? null : entries} error={error} draws={draws} drawError={drawError} onRevertEntry={onRevertEntry}
+    actions={studentApiUrl && <IssueStudentCode classId={classId} studentId={student.id} getToken={() => auth.currentUser.getIdToken()} />} />;
 }
 
 type StudentRecordsTab = 'points' | 'cards' | 'collection';
 
 // 資料由呼叫端依登入者權限提供。學生頁可沿用介面，且不提供撤銷操作。
 function StudentRecordsView({
-  student, tab, onTabChange, onClose, entries, error, draws, drawError, onRevertEntry
+  student, tab, onTabChange, onClose, entries, error, draws, drawError, onRevertEntry, actions
 }: {
   student: { name: string; studentNumber?: string | number };
   tab: StudentRecordsTab;
@@ -5486,6 +5491,7 @@ function StudentRecordsView({
   draws: StudentDrawEntry[] | null;
   drawError: boolean;
   onRevertEntry?: (entry: StudentPointEntry) => void;
+  actions?: React.ReactNode;
 }) {
   const formatTime = (timestamp) => timestamp?.seconds
     ? new Date(timestamp.seconds * 1000).toLocaleString('zh-TW', { hour12: false })
@@ -5501,6 +5507,7 @@ function StudentRecordsView({
           </div>
           <button type="button" onClick={onClose} className="text-white/80 hover:text-white p-1" aria-label="關閉紀錄"><X className="w-5 h-5" /></button>
         </div>
+        {actions}
         <div className="flex flex-wrap shrink-0 border-b border-slate-200 px-2 sm:px-4">
           {([['points', '加扣分紀錄'], ['cards', '獎卡紀錄'], ['collection', '獎卡圖鑑']] as const).map(([id, label]) => (
             <button type="button" key={id} aria-pressed={tab === id} onClick={() => onTabChange(id)}
@@ -5581,6 +5588,7 @@ function StudentDrawHistory({ records }: { records: StudentDrawEntry[] }) {
 }
 
 function StudentRewardCollection({ records }: { records: StudentDrawEntry[] }) {
+  const latestCardId = records[0]?.card.id;
   const counts = new Map<string, number>();
   for (const { card } of records) {
     counts.set(card.id, (counts.get(card.id) ?? 0) + 1);
@@ -5589,14 +5597,18 @@ function StudentRewardCollection({ records }: { records: StudentDrawEntry[] }) {
   return <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4 sm:gap-3" aria-label="17 張獎卡圖鑑">
     {CARD_IMAGE_OPTIONS.map(card => {
       const count = counts.get(card.id) ?? 0;
+      const isLatest = card.id === latestCardId;
       return (
-        <li key={card.id} className="relative overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
+        <li key={card.id} className={`relative overflow-hidden rounded-lg border bg-slate-50 ${isLatest
+          ? 'border-yellow-300 ring-2 ring-yellow-300 shadow-[0_0_12px_rgba(250,204,21,0.8)]'
+          : 'border-slate-200'}`}>
           <img
             src={cardImageUrl({ imageFile: card.file })}
-            alt={`${card.name}，${count ? `已抽到 ${count} 次` : '尚未抽到'}`}
+            alt={`${card.name}，${count ? `已抽到 ${count} 次` : '尚未抽到'}${isLatest ? '，最近一次抽到' : ''}`}
             className={`aspect-[4/5] w-full object-contain ${count === 0 ? 'grayscale' : ''}`}
             loading="lazy"
           />
+          {count === 0 && <span aria-hidden="true" className="pointer-events-none absolute inset-0 bg-neutral-700/30" />}
           {count >= 2 && (
             <span aria-hidden="true" className="absolute right-1 top-1 z-10 rounded-full bg-slate-900 px-1.5 py-0.5 text-xs font-bold leading-tight text-white shadow">
               ×{count}

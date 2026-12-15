@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { AccessError, classStandings } from './student-access.mjs';
+import { AccessError, classStandings, invalidLogin } from './student-access.mjs';
 
 export function firebaseStore(db, namespace) {
   const data = db.doc(`artifacts/${namespace}/public/data`);
@@ -9,6 +9,26 @@ export function firebaseStore(db, namespace) {
     data,
     credentialRef,
     async credential(id) { return (await credentialRef(id).get()).data(); },
+    async issueCredential(uid, classId, studentId, credential) {
+      await db.runTransaction(async tx => {
+        const [teacher, room, student] = await tx.getAll(
+          data.collection('teachers').doc(uid),
+          data.collection('classes').doc(classId),
+          data.collection('student_points').doc(studentId)
+        );
+        if (!teacher.exists || !room.exists || teacher.data().teacherId !== room.data().teacherId ||
+          student.data()?.classId !== classId) throw new AccessError(403, '無法替這位學生設定查詢碼。');
+        tx.set(credentialRef(studentId), { ...credential, classId });
+      });
+    },
+    async changeCredential(session, credential) {
+      const ref = credentialRef(session.studentId);
+      await db.runTransaction(async tx => {
+        const current = (await tx.get(ref)).data();
+        if (current?.version !== session.version || current.classId !== session.classId) throw invalidLogin();
+        tx.set(ref, { ...credential, classId: session.classId });
+      });
+    },
     async findStudent(code, seat) {
       const index = (await data.collection('class_codes').doc(code).get()).data();
       if (!index?.classId) return null;
@@ -22,13 +42,10 @@ export function firebaseStore(db, namespace) {
     },
     async standings(classId) {
       return db.runTransaction(async tx => {
-        const [room, students, groups] = await tx.getAll(data.collection('classes').doc(classId))
-          .then(async ([classDoc]) => [
-            classDoc,
-            await tx.get(inClass('student_points', classId)),
-            await tx.get(inClass('group_points', classId))
-          ]);
+        const room = await tx.get(data.collection('classes').doc(classId));
         if (!room.exists) return [];
+        const students = await tx.get(inClass('student_points', classId));
+        const groups = await tx.get(inClass('group_points', classId));
         return classStandings(room.data(), students.docs.map(row => ({ ...row.data(), id: row.id })), groups.docs.map(row => row.data()));
       }, { readOnly: true });
     },
