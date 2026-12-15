@@ -15,6 +15,24 @@
 | `STUDENT_API_HOST`、`PORT` | 預設 `127.0.0.1:8787`。依主機反向代理需求設定 |
 | `VITE_STUDENT_API_URL` | GitHub Actions 變數，填正式服務的 HTTPS 網址 |
 
+### Cloud Run
+
+從 `student-personal-lookup` 分支部署。專案內的 Dockerfile 只安裝正式依賴、複製查詢服務程式，並綁定 Cloud Run 指定的連接埠。原始碼上傳清單排除了本機設定檔和憑證。
+
+在同一個 Firebase 專案建立專用服務帳戶，授予 **Cloud Datastore User** 和 **Firebase Authentication Viewer**。另外在 Secret Manager 建立 `studentpoints-session-secret`，輸入至少 32 bytes 的隨機值，只對該祕密授予服務帳戶 **Secret Manager Secret Accessor**。設定執行個體時將祕密版本綁定到 `STUDENT_SESSION_SECRET`。
+
+可從 Google Cloud Shell 在專案根目錄執行下列指令。先填入實際的專案 ID、資料命名空間、服務帳戶信箱及祕密版本。地區可使用 Cloud Run 支援且靠近 Firestore 的地區。
+
+```bash
+gcloud run deploy studentpoints-lookup \
+  --source . --project PROJECT_ID --region REGION \
+  --service-account SERVICE_ACCOUNT_EMAIL --allow-unauthenticated --max-instances 2 \
+  --set-env-vars GOOGLE_CLOUD_PROJECT=PROJECT_ID,STUDENT_DATA_NAMESPACE=NAMESPACE,STUDENT_WEB_ORIGINS=https://wantery-blip.github.io \
+  --set-secrets STUDENT_SESSION_SECRET=studentpoints-session-secret:VERSION
+```
+
+Cloud Run 需接受學生裝置送出的 HTTPS 請求。查詢服務本身會驗證學生查詢碼、教師登入憑證與班級權限。先測試教師發碼和學生查詢，再安排正式網站及規則切換。
+
 查詢碼雜湊與登入限流資料只由後端讀寫。服務會依簽名登入憑證內的學生 ID 查詢，請求中的額外座號或 ID 不影響結果。
 
 ## 教室電腦
