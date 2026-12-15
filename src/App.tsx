@@ -184,7 +184,7 @@ const cardImageUrl = (cardOrImageKey) => {
   return `${import.meta.env.BASE_URL}reward-cards/${imageKey || 'class_applause'}.jpg`;
 };
 const withCardImages = (cards) => cards.map(card => ({ ...card, imageKey: card.imageKey || card.id || 'class_applause' }));
-const CARD_IMAGE_OPTIONS = DRAW_CARD_DEFAULTS.map(card => ({ id: card.id, name: card.name, file: `${card.id}.jpg` }));
+const CARD_IMAGE_OPTIONS = DRAW_CARD_DEFAULTS.map(card => ({ id: String(card.id), name: String(card.name), file: `${card.id}.jpg` }));
 const drawCardStorageKey = (teacherId) => `studentpoints_draw_cards_${teacherId}`;
 const DRAW_HISTORY_TYPE = '兌點抽卡';
 
@@ -5414,9 +5414,22 @@ function GroupHistoryModal({ groupId, groupName, classId, onClose }) {
 }
 
 // --- 學生個人加扣分歷程 ---
+type StudentPointEntry = {
+  id: string;
+  change: number;
+  reason?: string;
+  type?: string;
+  createdAt?: { seconds: number };
+};
+
+type StudentDrawEntry = StudentDrawRecord & { id: string; createdAt?: { toMillis: () => number } };
+
 function StudentHistoryModal({ student, classId, onRevertEntry, onClose }) {
-  const [tab, setTab] = useState<'points' | 'cards'>('points');
-  const [entries, setEntries] = useState<any[]>([]);
+  const [tab, setTab] = useState<StudentRecordsTab>('points');
+  const showDraws = tab !== 'points';
+  const [draws, setDraws] = useState<StudentDrawEntry[] | null>(null);
+  const [drawError, setDrawError] = useState(false);
+  const [entries, setEntries] = useState<StudentPointEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -5429,7 +5442,7 @@ function StudentHistoryModal({ student, classId, onRevertEntry, onClose }) {
     );
     const unsubscribe = onSnapshot(historyQuery, (snapshot) => {
       const rows = snapshot.docs
-        .map(item => ({ id: item.id, ...item.data() } as any))
+        .map(item => ({ ...item.data(), id: item.id } as StudentPointEntry))
         .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
       setEntries(rows);
       setLoading(false);
@@ -5441,33 +5454,66 @@ function StudentHistoryModal({ student, classId, onRevertEntry, onClose }) {
     return () => unsubscribe();
   }, [classId, student?.id]);
 
+  useEffect(() => {
+    if (!showDraws || !classId || !student?.id) return;
+    return onSnapshot(query(studentDraws(classId), where('studentId', '==', student.id)), snapshot => {
+      setDraws(snapshot.docs
+        .map(item => ({ ...item.data() as StudentDrawRecord, id: item.id, createdAt: item.data().createdAt }))
+        .sort((a, b) => (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0)));
+      setDrawError(false);
+    }, snapshotError => {
+      console.error('讀取學生抽獎卡紀錄失敗', snapshotError);
+      setDrawError(true);
+    });
+  }, [classId, student?.id, showDraws]);
+
+  return <StudentRecordsView student={student} tab={tab} onTabChange={setTab} onClose={onClose}
+    entries={loading ? null : entries} error={error} draws={draws} drawError={drawError} onRevertEntry={onRevertEntry} />;
+}
+
+type StudentRecordsTab = 'points' | 'cards' | 'collection';
+
+// 資料由呼叫端依登入者權限提供。學生頁可沿用介面，且不提供撤銷操作。
+function StudentRecordsView({
+  student, tab, onTabChange, onClose, entries, error, draws, drawError, onRevertEntry
+}: {
+  student: { name: string; studentNumber?: string | number };
+  tab: StudentRecordsTab;
+  onTabChange: (tab: StudentRecordsTab) => void;
+  onClose: () => void;
+  entries: StudentPointEntry[] | null;
+  error: string;
+  draws: StudentDrawEntry[] | null;
+  drawError: boolean;
+  onRevertEntry?: (entry: StudentPointEntry) => void;
+}) {
   const formatTime = (timestamp) => timestamp?.seconds
     ? new Date(timestamp.seconds * 1000).toLocaleString('zh-TW', { hour12: false })
     : '剛剛';
 
   return (
     <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 backdrop-blur-sm">
-      <div className="bg-white rounded-xl shadow-2xl w-full max-w-md max-h-[80vh] overflow-hidden animate-fade-in-up">
-        <div className="bg-indigo-600 p-4 flex items-center justify-between">
+      <div className="bg-white rounded-xl shadow-2xl w-full max-w-lg max-h-[85dvh] flex flex-col overflow-hidden animate-fade-in-up" role="dialog" aria-modal="true" aria-label={`${student.name} 的紀錄`}>
+        <div className="bg-indigo-600 p-4 flex shrink-0 items-center justify-between">
           <div>
             <h3 className="text-white font-bold flex items-center gap-2"><History className="w-5 h-5" /> {student.name} 的紀錄</h3>
             <p className="text-indigo-100 text-xs mt-1">座號 {student.studentNumber || '未設定'}</p>
           </div>
           <button type="button" onClick={onClose} className="text-white/80 hover:text-white p-1" aria-label="關閉紀錄"><X className="w-5 h-5" /></button>
         </div>
-        <div className="flex border-b border-slate-200 px-4">
-          {([['points', '加扣分紀錄'], ['cards', '抽獎卡紀錄']] as const).map(([id, label]) => (
-            <button type="button" key={id} aria-pressed={tab === id} onClick={() => setTab(id)}
-              className={`border-b-2 px-3 py-2.5 text-sm font-bold ${tab === id ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-slate-600'}`}>
+        <div className="flex flex-wrap shrink-0 border-b border-slate-200 px-2 sm:px-4">
+          {([['points', '加扣分紀錄'], ['cards', '獎卡紀錄'], ['collection', '獎卡圖鑑']] as const).map(([id, label]) => (
+            <button type="button" key={id} aria-pressed={tab === id} onClick={() => onTabChange(id)}
+              className={`border-b-2 px-2 py-2.5 text-sm font-bold sm:px-3 ${tab === id ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-slate-600'}`}>
               {label}
             </button>
           ))}
         </div>
-        <div className="overflow-y-auto max-h-[60vh] p-4" hidden={tab !== 'points'}>
-          {loading ? (
-            <div className="py-10 text-center text-slate-400"><Loader2 className="w-6 h-6 animate-spin mx-auto mb-2" />載入紀錄中...</div>
-          ) : error ? (
+        <div className="min-h-0 overflow-y-auto p-4" hidden={tab !== 'points'}>
+          {error ? (
             <p className="p-3 text-sm text-red-600 bg-red-50 rounded-lg">{error}</p>
+          ) : !entries ? (
+            <div className="py-10 text-center text-slate-400" role="status"><Loader2 className="w-6 h-6 animate-spin mx-auto mb-2" />載入紀錄中...</div>
           ) : entries.length === 0 ? (
             <p className="py-10 text-center text-slate-400 text-sm">目前尚無可查詢的加扣分紀錄</p>
           ) : (
@@ -5500,30 +5546,25 @@ function StudentHistoryModal({ student, classId, onRevertEntry, onClose }) {
             </div>
           )}
         </div>
-        {tab === 'cards' && <StudentDrawHistory classId={classId} studentId={student.id} />}
+        {tab !== 'points' && (
+          <div className="min-h-0 overflow-y-auto p-4">
+            {drawError ? <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">無法載入抽卡紀錄，請稍後再試。</p>
+              : !draws ? <p className="py-8 text-center text-sm text-slate-500" role="status">載入抽卡紀錄中…</p>
+              : tab === 'cards' ? <StudentDrawHistory records={draws} />
+              : <StudentRewardCollection records={draws} />}
+          </div>
+        )}
       </div>
     </div>
   );
 }
 
-function StudentDrawHistory({ classId, studentId }: { classId: string; studentId: string }) {
-  const [records, setRecords] = useState<(StudentDrawRecord & { id: string; createdAt?: { toMillis: () => number } })[] | null>(null);
-  const [error, setError] = useState(false);
-
-  useEffect(() => onSnapshot(query(studentDraws(classId), where('studentId', '==', studentId)), snapshot => {
-    setRecords(snapshot.docs
-      .map(item => ({ ...item.data() as StudentDrawRecord, id: item.id, createdAt: item.data().createdAt }))
-      .sort((a, b) => (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0)));
-  }, snapshotError => {
-    console.error('讀取學生抽獎卡紀錄失敗', snapshotError);
-    setError(true);
-  }), [classId, studentId]);
-
-  return <div className="max-h-[60vh] space-y-2 overflow-y-auto p-4">
-    {error ? <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">無法載入抽卡紀錄，請確認網路及 Firestore 規則。</p>
-      : !records ? <p className="py-8 text-center text-sm text-slate-500" role="status">載入抽卡紀錄中…</p>
-      : records.length === 0 ? <p className="py-8 text-center text-sm text-slate-500">這位學生目前還沒有抽卡紀錄。</p>
-      : records.map(({ id, card, cost, createdAt }) => (
+function StudentDrawHistory({ records }: { records: StudentDrawEntry[] }) {
+  if (records.length === 0) {
+    return <p className="py-8 text-center text-sm text-slate-500">目前沒有獎卡紀錄。</p>;
+  }
+  return <div className="space-y-2">
+    {records.map(({ id, card, cost, createdAt }) => (
         <article key={id} className="flex items-start gap-3 rounded-lg border border-slate-200 p-3">
           <img className="w-14 shrink-0 rounded border border-slate-100 bg-amber-50 object-contain"
             src={cardImageUrl(card)} alt="" loading="lazy" />
@@ -5537,6 +5578,34 @@ function StudentDrawHistory({ classId, studentId }: { classId: string; studentId
         </article>
       ))}
   </div>;
+}
+
+function StudentRewardCollection({ records }: { records: StudentDrawEntry[] }) {
+  const counts = new Map<string, number>();
+  for (const { card } of records) {
+    counts.set(card.id, (counts.get(card.id) ?? 0) + 1);
+  }
+
+  return <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4 sm:gap-3" aria-label="17 張獎卡圖鑑">
+    {CARD_IMAGE_OPTIONS.map(card => {
+      const count = counts.get(card.id) ?? 0;
+      return (
+        <li key={card.id} className="relative overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
+          <img
+            src={cardImageUrl({ imageFile: card.file })}
+            alt={`${card.name}，${count ? `已抽到 ${count} 次` : '尚未抽到'}`}
+            className={`aspect-[4/5] w-full object-contain ${count === 0 ? 'grayscale' : ''}`}
+            loading="lazy"
+          />
+          {count >= 2 && (
+            <span aria-hidden="true" className="absolute right-1 top-1 z-10 rounded-full bg-slate-900 px-1.5 py-0.5 text-xs font-bold leading-tight text-white shadow">
+              ×{count}
+            </span>
+          )}
+        </li>
+      );
+    })}
+  </ul>;
 }
 
 function StudentDrawModal({ student, session, onDraw, onActivity, onClose }: {
