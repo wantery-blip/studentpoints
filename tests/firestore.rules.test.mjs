@@ -38,6 +38,7 @@ async function seed() {
     await setDoc(doc(db, path('student_points', 'student-b')), { name: '陳小華', studentNumber: '02', points: 8, classId: 'class-b' });
     await setDoc(doc(db, path('point_history', 'history-a')), { classId: 'class-a', studentId: 'student-a', teacherId: 'legacy-a', change: 1, reason: '既有紀錄', type: '學生加扣分', eventId: 'history-a', createdAt: new Date() });
     await setDoc(doc(db, path('class_access', 'student-a_class-a')), { uid: 'student-a', classId: 'class-a', code: 'SAFE2026' });
+    await setDoc(doc(db, path('student_lookup_credentials', 'student-a')), { classId: 'class-a', digest: 'fixture' });
     await setDoc(doc(db, path('teacher_auth', 'legacy-a')), { password: 'never-exposed' });
   });
 }
@@ -176,19 +177,27 @@ test('教師兌點抽卡必須同時扣可用點數、登記歷程與保存獎�
   await assertFails(setDoc(doc(anonymous, draw.path), makeCard()));
 });
 
-test('持有授權的匿名學生只可讀自己班級，不可改分或讀取明文密碼', async () => {
+test('持有舊授權的匿名學生不可讀全班或個人私密紀錄', async () => {
   const db = studentDb('student-a');
-  await assertSucceeds(getDoc(doc(db, path('student_points', 'student-a'))));
+  await assertFails(getDoc(doc(db, path('classes', 'class-a'))));
+  await assertFails(getDoc(doc(db, path('student_points', 'student-a'))));
+  await assertFails(getDocs(query(collection(db, path('student_points')), where('classId', '==', 'class-a'))));
+  await assertFails(getDocs(query(collection(db, path('group_points')), where('classId', '==', 'class-a'))));
+  await assertFails(getDoc(doc(db, path('point_history', 'history-a'))));
+  await assertFails(getDoc(doc(db, path('student_lookup_credentials', 'student-a'))));
+  await assertFails(getDoc(doc(teacherDb('teacher-a'), path('student_lookup_credentials', 'student-a'))));
+  await assertSucceeds(getDoc(doc(teacherDb('teacher-a'), path('student_points', 'student-a'))));
   await assertFails(updateDoc(doc(db, path('student_points', 'student-a')), { points: increment(1) }));
   await assertFails(getDoc(doc(db, path('teacher_auth', 'legacy-a'))));
   await assertFails(deleteDoc(doc(db, path('student_points', 'student-a'))));
 });
 
-test('學生不可列舉班級代碼或使用錯誤代碼建立授權', async () => {
+test('學生即使知道正確班級代碼也無法建立全班授權', async () => {
   const db = studentDb('student-new');
   await assertFails(getDocs(collection(db, path('class_codes'))));
+  await assertFails(getDoc(doc(db, path('class_codes', 'SAFE2026'))));
   await assertFails(setDoc(doc(db, path('class_access', 'student-new_class-a')), {
-    uid: 'student-new', classId: 'class-a', code: 'WRONG2026', createdAt: new Date()
+    uid: 'student-new', classId: 'class-a', code: 'SAFE2026', createdAt: serverTimestamp()
   }));
 });
 

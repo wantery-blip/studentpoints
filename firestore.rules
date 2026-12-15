@@ -38,9 +38,6 @@ service cloud.firestore {
       function codePath(code) {
         return /databases/$(database)/documents/artifacts/$(namespace)/public/data/class_codes/$(code);
       }
-      function grantPath(classId) {
-        return /databases/$(database)/documents/artifacts/$(namespace)/public/data/class_access/$(request.auth.uid + '_' + classId);
-      }
       function validCode(code) {
         return code is string && code.matches('^[A-Z0-9_-]{4,32}$');
       }
@@ -51,15 +48,8 @@ service cloud.firestore {
           (get(classPath(classId)).data.teacherId == request.auth.uid ||
             isOwner(get(classPath(classId)).data.teacherId));
       }
-      function studentCanRead(classId) {
-        return signedIn() &&
-          exists(grantPath(classId)) &&
-          get(grantPath(classId)).data.uid == request.auth.uid &&
-          get(grantPath(classId)).data.classId == classId &&
-          get(grantPath(classId)).data.code == get(classPath(classId)).data.classCode;
-      }
       function canReadClass(classId) {
-        return ownsClass(classId) || studentCanRead(classId);
+        return ownsClass(classId);
       }
 
       // 教師權限僅能由主要管理者核准，或由主要管理者首次建立自己的帳號。
@@ -118,9 +108,9 @@ service cloud.firestore {
       // 舊版明文密碼：完全禁止網頁存取；伺服器 Admin SDK 才能遷移／刪除。
       match /teacher_auth/{legacyId} { allow read, write: if false; }
 
-      // 班級：教師只能管理自己的班級。學生必須先持有正確代碼建立的授權。
+      // 班級資料由所屬教師管理，個人查詢由後端驗證。
       match /classes/{classId} {
-        allow get: if isOwner(resource.data.teacherId) || studentCanRead(classId);
+        allow get: if isOwner(resource.data.teacherId);
         // 新系統的 teacherId 為 Firebase Auth UID，讓清單查詢能以 where(teacherId == UID)
         // 被 Rules 靜態驗證；保留 isOwner 分支以相容已遷移的舊 teacherId。
         allow list: if (signedIn() && resource.data.teacherId == request.auth.uid) ||
@@ -207,7 +197,7 @@ service cloud.firestore {
 
       // 代碼索引：只允許按完整代碼 get，不允許列出所有班級代碼。
       match /class_codes/{code} {
-        allow get: if signedIn();
+        allow get: if isTeacher();
         allow list: if false;
         allow create: if isOwner(request.resource.data.teacherId) &&
           validCode(code) &&
@@ -221,30 +211,18 @@ service cloud.firestore {
               getAfter(classPath(resource.data.classId)).data.classCode != code));
       }
 
-      // 授權單：學生只可替自己登記，Firestore Rules 會自行核對代碼與班級。
+      // 舊授權單不再授予任何資料權限。
       match /class_access/{grantId} {
-        function validGrant() {
-          return signedIn() &&
-            request.auth.token.firebase.sign_in_provider == 'anonymous' &&
-            request.resource.data.keys().hasOnly(['uid','classId','code','createdAt']) &&
-            request.resource.data.keys().hasAll(['uid','classId','code','createdAt']) &&
-            request.resource.data.uid == request.auth.uid &&
-            grantId == request.auth.uid + '_' + request.resource.data.classId &&
-            validCode(request.resource.data.code) &&
-            get(classPath(request.resource.data.classId)).data.classCode == request.resource.data.code &&
-            get(codePath(request.resource.data.code)).data.classId == request.resource.data.classId;
-        }
-        allow create: if validGrant() && request.resource.data.createdAt == request.time;
-        allow update: if validGrant() &&
-          request.resource.data.uid == resource.data.uid &&
-          request.resource.data.classId == resource.data.classId &&
-          request.resource.data.createdAt == request.time;
-        allow get: if signedIn() && resource.data.uid == request.auth.uid;
-        allow list: if false;
-        allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+        allow read, write: if false;
+      }
+      match /student_lookup_credentials/{studentId} {
+        allow read, write: if false;
+      }
+      match /student_lookup_attempts/{key} {
+        allow read, write: if false;
       }
 
-      // 學生積分：學生有正確班級授權才可讀，所有修改由班級所屬教師操作。
+      // 學生積分：瀏覽器只允許班級所屬教師讀寫。
       match /student_points/{studentId} {
         function validDrawLink() {
           let data = request.resource.data;
@@ -336,7 +314,7 @@ service cloud.firestore {
         allow delete: if isOwner(resource.data.classId);
       }
 
-      // 班級獎勵卡：教師管理卡片內容、權重與內建圖案；持有正確班級代碼的學生僅可讀取。
+      // 班級獎勵卡由教師管理。
       match /reward_cards/{classId} {
         allow get: if canReadClass(classId);
         allow list: if false;
