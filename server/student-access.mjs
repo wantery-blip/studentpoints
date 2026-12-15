@@ -111,9 +111,9 @@ export function createStudentLookup({ store, sessions }) {
     async login({ classCode, seat, code }) {
       const { code: normalizedClass, number } = normalizeLogin(classCode, seat);
       if (!validLookupCode(code)) throw invalidLogin();
-      await store.limitLogin(normalizedClass, number);
       const student = await store.findStudent(normalizedClass, number);
       if (!student) throw invalidLogin();
+      await store.limitLogin(student.id);
       const credential = await store.credential(student.id);
       if (credential?.classId !== student.classId || !await verifyLookupCode(code, credential)) throw invalidLogin();
       const standing = await personalStanding({ classId: student.classId, studentId: student.id });

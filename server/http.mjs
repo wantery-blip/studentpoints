@@ -22,6 +22,8 @@ async function readBody(request) {
 }
 
 export function createLookupServer({ api, allowedOrigins }) {
+  let loginWindow = 0;
+  let loginCount = 0;
   return createServer(async (request, response) => {
     try {
       const origin = request.headers.origin;
@@ -36,7 +38,18 @@ export function createLookupServer({ api, allowedOrigins }) {
       if (!path) throw new AccessError(404, '找不到查詢功能。');
       if (request.method === 'OPTIONS') return response.writeHead(204).end();
       if (request.method !== 'POST') throw new AccessError(405, '請求方式不支援。');
+      if (path[1] === 'login') {
+        const now = Date.now();
+        if (now >= loginWindow) {
+          loginWindow = now + 60_000;
+          loginCount = 0;
+        }
+        if (++loginCount > 300) throw new AccessError(429, '查詢忙碌，請稍後再試。');
+      }
       const token = request.headers.authorization?.match(/^Bearer (\S+)$/)?.[1];
+      if ((request.headers['content-type'] || '').split(';')[0].trim() !== 'application/json') {
+        throw new AccessError(415, '請使用 JSON 送出資料。');
+      }
       const body = await readBody(request);
       json(response, 200, await api(path[1], body, token));
     } catch (error) {

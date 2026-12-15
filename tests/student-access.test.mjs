@@ -24,7 +24,7 @@ test('student login returns only that student, including rank and group contribu
   await assert.rejects(lookup.login({ classCode: 'ROOM-A', seat: '2', code }), { status: 401 });
   await assert.rejects(lookup.login({ classCode: 'ROOM-A', seat: '1', code: newLookupCode() }), { status: 401 });
   await assert.rejects(lookup.standing(token + '.invalid'), { status: 401 });
-  assert.equal(attempts, 3);
+  assert.equal(attempts, 3); // Includes trying the first student's code with the second student's seat.
   now += 31 * 60_000;
   await assert.rejects(lookup.standing(token), { status: 401 });
   now = 100;

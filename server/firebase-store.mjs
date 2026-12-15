@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { AccessError, classStandings, invalidLogin } from './student-access.mjs';
 
 export function firebaseStore(db, namespace) {
@@ -9,6 +8,27 @@ export function firebaseStore(db, namespace) {
     data,
     credentialRef,
     async credential(id) { return (await credentialRef(id).get()).data(); },
+    async records({ classId, studentId, version }) {
+      return db.runTransaction(async tx => {
+        const [credential, student] = await tx.getAll(credentialRef(studentId), data.collection('student_points').doc(studentId));
+        if (credential.data()?.version !== version || credential.data()?.classId !== classId ||
+          student.data()?.classId !== classId) throw invalidLogin();
+        const points = await tx.get(inClass('point_history', classId).where('studentId', '==', studentId));
+        const draws = await tx.get(data.collection('classes').doc(classId).collection('student_draws').where('studentId', '==', studentId));
+        const descending = (a, b) => (b.data().createdAt?.toMillis() ?? 0) - (a.data().createdAt?.toMillis() ?? 0);
+        return {
+          points: points.docs.sort(descending).map(doc => {
+            const { change, reason, type, createdAt } = doc.data();
+            return { id: doc.id, change, reason, type, time: createdAt?.toMillis() ?? null };
+          }),
+          draws: draws.docs.sort(descending).map(doc => {
+            const { card, cost, createdAt } = doc.data();
+            const { id, name, desc, imageFile, borderColor } = card;
+            return { id: doc.id, card: { id, name, desc, imageFile, borderColor }, cost, time: createdAt?.toMillis() ?? null };
+          })
+        };
+      }, { readOnly: true });
+    },
     async issueCredential(uid, classId, studentId, credential) {
       await db.runTransaction(async tx => {
         const [teacher, room, student] = await tx.getAll(
@@ -49,10 +69,9 @@ export function firebaseStore(db, namespace) {
         return classStandings(room.data(), students.docs.map(row => ({ ...row.data(), id: row.id })), groups.docs.map(row => row.data()));
       }, { readOnly: true });
     },
-    async limitLogin(code, seat) {
+    async limitLogin(studentId) {
       const now = Date.now();
-      const key = createHash('sha256').update(JSON.stringify([code, seat])).digest('hex');
-      const ref = data.collection('student_lookup_attempts').doc(key);
+      const ref = data.collection('student_lookup_attempts').doc(studentId);
       await db.runTransaction(async tx => {
         const previous = (await tx.get(ref)).data();
         const current = previous?.until > now ? previous : { count: 0, until: now + 60_000 };

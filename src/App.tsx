@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, createContext, useContext } from 'react';
 import { createPortal } from 'react-dom';
-import { IssueStudentCode, StudentLookup, studentApiUrl } from './StudentLookup';
+import { IssueStudentCode, requestStudentApi, StudentLookup, studentApiUrl } from './StudentLookup';
 import { initializeApp } from 'firebase/app';
 import { 
   connectAuthEmulator,
@@ -764,7 +764,8 @@ export default function App() {
 
         {/* 路由切換：學生查分系統 vs 教師系統 */}
         {viewMode === 'student-personal' ? (
-          <StudentLookup onBack={() => setViewMode('teacher')} />
+          <StudentLookup onBack={() => setViewMode('teacher')}
+            renderRecords={(token, standing) => <PersonalRecords token={token} student={standing} />} />
         ) : user && !user.isAnonymous && !isLoggedIn ? (
           <PendingTeacherApproval
             user={user}
@@ -4766,6 +4767,33 @@ type StudentPointEntry = {
 };
 
 type StudentDrawEntry = StudentDrawRecord & { id: string; createdAt?: { toMillis: () => number } };
+
+function PersonalRecords({ token, student }: { token: string; student: { name: string; studentNumber: string } }) {
+  const [open, setOpen] = useState(false);
+  const [tab, setTab] = useState<StudentRecordsTab>('points');
+  const [records, setRecords] = useState<{ points: StudentPointEntry[]; draws: StudentDrawEntry[] } | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    setRecords(null);
+    setError('');
+    requestStudentApi('records', {}, token).then(data => {
+      if (!active) return;
+      setRecords({
+        points: data.points.map(({ time, ...entry }) => ({ ...entry, createdAt: time == null ? undefined : { seconds: time / 1000 } })),
+        draws: data.draws.map(({ time, ...entry }) => ({ ...entry, createdAt: time == null ? undefined : { toMillis: () => time } }))
+      });
+    }).catch(failure => { if (active) setError(failure.message || '無法取得個人紀錄。'); });
+    return () => { active = false; };
+  }, [open, token]);
+  return <>
+    <button type="button" onClick={() => { setTab('points'); setOpen(true); }}
+      className="mr-3 rounded-lg border border-emerald-200 px-3 py-1.5 text-sm text-emerald-900">查看個人紀錄</button>
+    {open && <StudentRecordsView student={student} tab={tab} onTabChange={setTab} onClose={() => setOpen(false)}
+      entries={records?.points ?? null} draws={records?.draws ?? null} error={error} drawError={Boolean(error)} />}
+  </>;
+}
 
 function StudentHistoryModal({ student, classId, onRevertEntry, onClose }) {
   const [tab, setTab] = useState<StudentRecordsTab>('points');

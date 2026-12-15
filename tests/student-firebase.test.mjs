@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import test from 'node:test';
+import { initializeApp, deleteApp } from 'firebase-admin/app';
+import { getFirestore, Timestamp } from 'firebase-admin/firestore';
+import { firebaseStore } from '../server/firebase-store.mjs';
+import { createStudentLookup, lookupDigest, newLookupCode, studentSessions } from '../server/student-access.mjs';
+
+test('Firestore-backed lookup isolates standings, history and draw records', {
+  skip: !process.env.FIRESTORE_EMULATOR_HOST
+}, async t => {
+  const projectId = process.env.GCLOUD_PROJECT || 'class-points-rules-test';
+  const app = initializeApp({ projectId }, randomUUID());
+  const db = getFirestore(app);
+  t.after(async () => { await db.terminate(); await deleteApp(app); });
+  const store = firebaseStore(db, randomUUID());
+  const create = (path, value) => store.data.collection(path[0]).doc(path[1]).set(value);
+  const timestamp = Timestamp.fromMillis(1000);
+  await Promise.all([
+    create(['teachers', 'teacher'], { teacherId: 'owner' }),
+    create(['classes', 'room'], { teacherId: 'owner', classCode: 'ROOM' }),
+    create(['class_codes', 'ROOM'], { classId: 'room' }),
+    create(['student_points', 'one'], { classId: 'room', studentNumber: '1', name: '甲', points: 25 }),
+    create(['student_points', 'two'], { classId: 'room', studentNumber: '2', name: '乙', points: 30 }),
+    create(['point_history', 'history-one'], { classId: 'room', studentId: 'one', change: 2, createdAt: timestamp }),
+    create(['point_history', 'history-two'], { classId: 'room', studentId: 'two', change: 99, createdAt: timestamp }),
+    store.data.collection('classes').doc('room').collection('student_draws').doc('draw-one').set({
+      classId: 'room', studentId: 'one', card: { id: 'dj_song', name: '點歌 DJ 卡' }, cost: 3, createdAt: timestamp
+    }),
+    store.data.collection('classes').doc('room').collection('student_draws').doc('draw-two').set({
+      classId: 'room', studentId: 'two', card: { id: 'snack_1' }, cost: 3, createdAt: timestamp
+    })
+  ]);
+  const code = newLookupCode();
+  const digest = await lookupDigest(code);
+  await assert.rejects(store.issueCredential('another-teacher', 'room', 'one', digest), { status: 403 });
+  await store.issueCredential('teacher', 'room', 'one', digest);
+  const lookup = createStudentLookup({ store, sessions: studentSessions('s'.repeat(32)) });
+  const login = { classCode: 'ROOM', seat: '1', code };
+  const { token, standing } = await lookup.login(login);
+  assert.deepEqual(standing, { name: '甲', studentNumber: '1', availablePoints: 25, performanceTotal: 25, rank: 2 });
+  const session = await lookup.authenticatedStudent(token);
+  const records = await store.records(session);
+  assert.deepEqual(records.points.map(row => [row.id, row.change, row.time]), [['history-one', 2, 1000]]);
+  assert.deepEqual(records.draws.map(row => [row.id, row.card.id, row.time]), [['draw-one', 'dj_song', 1000]]);
+  const newCode = newLookupCode();
+  await store.changeCredential(session, await lookupDigest(newCode));
+  await assert.rejects(store.records(session), { status: 401 });
+  await assert.rejects(lookup.login(login), { status: 401 });
+  assert.equal((await lookup.login({ ...login, code: newCode })).standing.rank, 2);
+});

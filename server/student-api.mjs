@@ -6,6 +6,7 @@ export function studentApi({ store, lookup, verifyTeacherToken }) {
   const routes = {
     login: (body) => lookup.login(body),
     standing: (_body, token) => lookup.standing(token),
+    records: async (_body, token) => store.records(await lookup.authenticatedStudent(token)),
     async issue({ classId, studentId }, token) {
       if (![classId, studentId].every(value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value))) throw invalidInput();
       let uid;

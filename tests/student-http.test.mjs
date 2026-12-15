@@ -15,7 +15,8 @@ test('HTTP issue, login and change invalidate the old code and session', async t
     async limitLogin() {},
     async findStudent(classCode, seat) { return classCode === 'ROOM' && seat === '1' ? { classId: 'room', id: 'one' } : null; },
     async credential() { return credential; },
-    async standings() { return [{ studentId: 'one', rank: 1, name: '甲' }]; }
+    async standings() { return [{ studentId: 'one', rank: 1, name: '甲' }]; },
+    async records({ classId, studentId }) { return { classId, studentId, points: [], draws: [] }; }
   };
   const lookup = createStudentLookup({ store, sessions: studentSessions('s'.repeat(32)) });
   const api = studentApi({ store, lookup, verifyTeacherToken: token => {
@@ -27,7 +28,7 @@ test('HTTP issue, login and change invalidate the old code and session', async t
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
   const call = (action, body, token, requestOrigin = origin) => fetch(`http://127.0.0.1:${server.address().port}/student/${action}`, {
-    method: 'POST', headers: { Origin: requestOrigin, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    method: 'POST', headers: { Origin: requestOrigin, 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify(body)
   });
   const target = { classId: 'room', studentId: 'one' };
@@ -36,9 +37,13 @@ test('HTTP issue, login and change invalidate the old code and session', async t
   const { code } = await (await call('issue', target, 'teacher-token')).json();
   const login = { classCode: 'ROOM', seat: '1', code };
   const { token } = await (await call('login', login)).json();
+  assert.equal((await call('records', target)).status, 401);
+  assert.deepEqual(await (await call('records', { classId: 'other', studentId: 'two' }, token)).json(),
+    { classId: 'room', studentId: 'one', points: [], draws: [] });
   const newCode = newLookupCode();
   assert.equal((await call('change', { currentCode: code, newCode }, token)).status, 200);
   assert.equal((await call('standing', {}, token)).status, 401);
+  assert.equal((await call('records', {}, token)).status, 401);
   assert.equal((await call('login', login)).status, 401);
   assert.equal((await call('login', { ...login, code: newCode })).status, 200);
 });
