@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { classStandings, createStudentLookup, lookupDigest, newLookupCode, studentSessions } from '../server/student-access.mjs';
+
+test('student login returns only that student, including rank and group contribution', async () => {
+  const code = newLookupCode();
+  let credential = { ...await lookupDigest(code), classId: 'class-a' };
+  let attempts = 0;
+  let now = 100;
+  const students = [
+    { id: 'one', classId: 'class-a', studentNumber: '1', name: '甲', points: 5, performancePoints: 20, groupId: 1 },
+    { id: 'two', classId: 'class-a', studentNumber: '2', name: '乙', points: 8 }
+  ];
+  const store = {
+    async limitLogin() { attempts++; },
+    async findStudent(classCode, number) { return classCode === 'ROOM-A' && students.find(s => s.studentNumber === number); },
+    async credential(id) { return id === 'one' ? credential : undefined; },
+    async standings() { return classStandings({ groupPointDivisor: 2 }, students, [{ groupId: 1, points: 10 }]); }
+  };
+  const lookup = createStudentLookup({ store, sessions: studentSessions('s'.repeat(32), () => now) });
+  const { token, standing } = await lookup.login({ classCode: ' room-a ', seat: '1', code });
+  assert.deepEqual(standing, { name: '甲', studentNumber: '1', availablePoints: 10, performanceTotal: 25, rank: 1 });
+  assert.deepEqual(await lookup.standing(token), standing);
+  await assert.rejects(lookup.login({ classCode: 'ROOM-A', seat: '2', code }), { status: 401 });
+  await assert.rejects(lookup.login({ classCode: 'ROOM-A', seat: '1', code: newLookupCode() }), { status: 401 });
+  await assert.rejects(lookup.standing(token + '.invalid'), { status: 401 });
+  assert.equal(attempts, 3);
+  now += 31 * 60_000;
+  await assert.rejects(lookup.standing(token), { status: 401 });
+  now = 100;
+  credential = { ...await lookupDigest(newLookupCode()), classId: 'class-a' };
+  await assert.rejects(lookup.standing(token), { status: 401 });
+});
