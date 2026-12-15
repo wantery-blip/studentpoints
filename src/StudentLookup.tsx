@@ -53,6 +53,7 @@ export function StudentLookup({ onBack, renderRecords }: {
     <section className="space-y-4 rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm">
       <button type="button" disabled={busy} onClick={onBack} className="text-sm text-emerald-800">返回首頁</button>
       <h1 className="text-xl font-bold">學生個人查詢</h1>
+      {!studentApiUrl && <p className="text-sm text-slate-600" role="status">個人查詢尚未啟用。</p>}
       {access && <div className="space-y-2">
         <h2 className="font-bold">{access.standing.studentNumber} 號　{access.standing.name}</h2>
         <dl className="grid grid-cols-3 gap-2 rounded-xl bg-emerald-50 p-3 text-center">
@@ -63,7 +64,7 @@ export function StudentLookup({ onBack, renderRecords }: {
         {renderRecords?.(access.token, access.standing)}
         <button type="button" disabled={busy} onClick={() => { setAccess(null); setError(''); }} className="text-sm text-emerald-800">登出學生查詢</button>
       </div>}
-      <form key={access ? 'change' : 'login'} onSubmit={submit} className="space-y-3">
+      {studentApiUrl && <form key={access ? 'change' : 'login'} onSubmit={submit} className="space-y-3">
         {access ? <>
           <h2 className="font-bold">更改專屬查詢碼</h2>
           <label className="block">目前查詢碼<input className={inputStyle} name="currentCode" type="password" autoComplete="current-password" maxLength={64} required /></label>
@@ -75,7 +76,7 @@ export function StudentLookup({ onBack, renderRecords }: {
           <label className="block">專屬查詢碼<input className={inputStyle} name="code" type="password" autoComplete="current-password" maxLength={64} required /></label>
         </>}
         <button disabled={busy} className="rounded-lg bg-emerald-800 px-4 py-2 text-white disabled:opacity-60">{busy ? '處理中…' : access ? '更新查詢碼' : '查詢'}</button>
-      </form>
+      </form>}
       {error && <p className="text-sm text-red-700" role="alert">{error}</p>}
       {message && <p className="text-sm text-emerald-800" role="status">{message}</p>}
     </section>

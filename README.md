@@ -13,7 +13,7 @@
 - 「系統設定 → 獎勵設定」可調整學生卡成長的四個切換門檻；預設為 10、30、60、100 分。
 - 多人加分、統計、新增學生、系統設定均採浮動視窗；抽獎卡維持獨立頁面。獎卡圖片使用 GitHub 專案內建檔案，由主要管理者登錄檔名，不開放教師在網站上傳。
 
-學生個人帳號、個人查分／排名、大樹裝飾與積分飾品商城尚未實作；完整的決策與後續階段請見 [ROADMAP.md](ROADMAP.md)。
+學生個人查分、排名、紀錄和教室排行榜的設定方式請見 [學生查詢部署說明](STUDENT-LOOKUP.md)。大樹裝飾與積分飾品商城的後續規劃請見 [ROADMAP.md](ROADMAP.md)。
 
 新增網站主題或替換學生卡成長圖時，請參考 [STYLE_ASSETS.md](STYLE_ASSETS.md) 的素材尺寸、文字留白、換圖流程與本機驗收要求。
 更新教師端或學生查詢頁的卡片時，依[學生卡顯示規格](STYLE_ASSETS.md#學生卡顯示規格)製作。座號與姓名同列，兩個分數與斜線共同置中、單行顯示。
@@ -25,7 +25,7 @@
 - 教師申請：除 `wantery@gmail.com` 外，新帳號只能送出姓名、學校／單位與信箱供審核；未核准前不會建立 `teachers/{UID}`，因此不能建立班級或加扣分。
 - 主要管理者：`wantery@gmail.com` 可在「系統設定 → 教師審核」核對資料後核准或駁回申請；核准才建立教師權限。
 - 舊教師：使用遷移工具把舊 `teacherId` 綁定到新的 Firebase Authentication UID；原本 `classes.teacherId`、`reward_presets.classId` **不需重寫**。
-- 學生：仍為匿名登入；輸入班級代碼後，只能 `get` 對應的 `class_codes/{CODE}`，安全規則核對代碼後才建立 `class_access/{uid}_{classId}` 唯讀授權。
+- 學生：由個人查詢服務驗證班級代碼、座號和專屬查詢碼，再回傳本人的分數、排名及紀錄。
 - Firestore Rules：教師只能讀寫自己班級及預設獎勵；學生僅能讀取其有代碼授權的班級及學生積分；`teacher_auth` 前端全面禁止讀寫；其他路徑預設拒絕。
 - 新增／變更班級代碼採交易，同步維護唯一代碼索引。預設班級代碼由加密安全亂數產生。
 
@@ -130,13 +130,13 @@ node scripts/migrate-legacy.mjs --teacher-id TeacherWang --email teacher@example
 | `teachers/{UID}` | 只能讀寫自己的個人設定，不可改 `teacherId` | 不可讀寫 |
 | `teacher_requests/{UID}` | 申請者只能讀自己的申請；主要管理者可列出及審核 | 不可讀寫 |
 | `teacher_auth/{oldId}` | 不可讀寫 | 不可讀寫 |
-| `classes/{classId}` | 自己的班級可讀寫允許欄位 | 有授權才能讀單筆 |
-| `class_codes/{CODE}` | 自己的班級可建立／換碼 | 只能用正確代碼讀單筆，不可列舉 |
-| `class_access/{uid}_{classId}` | 非授權教師無須使用 | 只能為自己的 UID 和正確代碼建立 |
-| `student_points/{id}` | 只有班級所屬教師可讀／新增／改分／刪除 | 正確班級授權後只能讀 |
+| `classes/{classId}` | 自己的班級可讀寫允許欄位 | 不可直接讀寫 |
+| `class_codes/{CODE}` | 可按完整代碼檢查班級代碼，自己的班級可建立／換碼 | 不可直接讀寫 |
+| `class_access/{uid}_{classId}` | 不可讀寫 | 不可讀寫 |
+| `student_points/{id}` | 只有班級所屬教師可讀／新增／改分／刪除 | 透過個人查詢服務查自己的資料 |
 | `reward_presets/{id}` | 只能管理自己的項目 | 不可讀寫 |
 
-班級代碼是**共享存取碼**，不是學生個人的秘密；知道代碼的人就可能讀取該班榜單。請勿公開代碼，並在介面中只展示允許公開的資訊。原學生文件內可能包含 `lastReason` 行為紀錄，建議避免寫入敏感資訊（如健康、家庭、特殊教育細節）。如需嚴格的學生個別保密，應另建每人帳號與個人可見的資料模型。
+班級代碼用於識別班級。個人查詢還需要學生的座號與專屬查詢碼。
 
 ## 五、驗收測試（務必以測試班完成）
 
@@ -146,7 +146,7 @@ node scripts/migrate-legacy.mjs --teacher-id TeacherWang --email teacher@example
 3. 關閉／縮小／切換分頁／重新整理：教師仍為 Firebase 登入狀態（非無痕模式）。
 4. 明確按「登出」：重新進入教師頁需要重新輸入密碼。
 5. 學生不用教師密碼，只輸入班級代碼即可讀到榜單；不可按教師加扣分。
-6. 錯誤班級代碼：不能進入；舊網址 `?mode=student&class_id=...` 若沒有授權也不能直接看到資料。
+6. 使用錯誤的班級、座號或專屬查詢碼無法登入；舊網址 `?mode=student&class_id=...` 會開啟個人查詢。
 7. 用 Firebase Rules Playground／Emulator 驗證：匿名者 `update(student_points)` **拒絕**；教師修改他人班級 **拒絕**；匿名者 `list(class_codes)` **拒絕**；前端 `get(teacher_auth)` **拒絕**。
 8. 舊班級遷移：原學生數量和總分與遷移前一致。
 9. 班級更換代碼後，原學生授權應失效，必須重新輸入新代碼。
@@ -217,7 +217,7 @@ Firestore Emulator 需要本機已安裝並可從 `PATH` 呼叫的 Java（通常
 
 測試通過後，仍須由管理者檢視 `firestore.rules` 是否可與正式專案其他應用的 Rules 合併。未確認前，禁止執行 `firebase deploy --only firestore:rules`。
 
-規則設計允許已登入的匿名學生以**完整代碼**讀取單一 `class_codes/{CODE}` 文件，否則無法由純前端驗證代碼；但規則禁止 list／collection query。請使用至少 8 位、不可預測的班級代碼，且不要在公開網頁張貼。
+舊匿名授權的拒絕案例包含已建立的 `class_access` 文件、已知的正確班級代碼，以及直接讀取學生或小組分數。
 
 ## 九、日後維護標準流程
 
