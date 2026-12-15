@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import test, { after, before, beforeEach } from 'node:test';
 import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing';
-import { collection, deleteDoc, doc, getDoc, getDocs, increment, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDoc, getDocs, increment, query, runTransaction, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore';
 
 const projectId = 'class-points-rules-test';
 const namespace = 'default-app-id';
@@ -110,6 +111,69 @@ test('其他教師不可讀寫非自己班級，也不可偽造 teacherId', asyn
   await assertFails(setDoc(doc(db, path('teachers', 'teacher-b')), {
     teacherId: 'legacy-a', email: 'teacher-b@example.test', backupUrl: ''
   }));
+});
+
+test('教師兌點抽卡必須同時扣可用點數、登記歷程與保存獎卡', async () => {
+  const owner = teacherDb('teacher-a');
+  const student = doc(owner, path('student_points', 'student-a'));
+  const draws = collection(owner, path('classes', 'class-a', 'student_draws'));
+  const draw = doc(draws, 'draw-a');
+  const history = doc(owner, path('point_history', 'draw-a'));
+  const preset = doc(owner, path('reward_presets', 'preset-a'));
+  const classRef = doc(owner, path('classes', 'class-a'));
+  const group = doc(owner, path('group_points', 'class-a_1'));
+  const makeCard = () => ({
+    classId: 'class-a', studentId: 'student-a', presetId: 'preset-a', cost: 4,
+    card: { id: 'warm_card', name: '溫馨卡片卡', desc: '老師寫的卡片', imageFile: 'warm_card.jpg', borderColor: '#F7C6CC' },
+    createdAt: serverTimestamp()
+  });
+  const makeHistory = () => ({
+    classId: 'class-a', studentId: 'student-a', teacherId: 'legacy-a', change: -4,
+    reason: '兌點抽卡：溫馨卡片卡', type: '兌點抽卡', eventId: draw.id, createdAt: serverTimestamp()
+  });
+  const recordDraw = (write, performancePoints = 3, lastDrawId = draw.id) => {
+    write.update(student, { points: -1, performancePoints, lastUpdate: serverTimestamp(), lastDrawId });
+    write.set(history, makeHistory());
+    write.set(draw, makeCard());
+  };
+  const drawBatch = (performancePoints, lastDrawId) => {
+    const batch = writeBatch(owner);
+    recordDraw(batch, performancePoints, lastDrawId);
+    return batch.commit();
+  };
+
+  await assertFails(setDoc(preset, { label: '抽卡', value: -4, classId: 'legacy-a', drawCard: true }));
+  await assertSucceeds(setDoc(preset, { label: '抽卡', value: -4, classId: 'legacy-a', isRedemption: true, drawCard: true }));
+  await assertFails(setDoc(draw, makeCard()));
+  await assertFails(setDoc(history, makeHistory()));
+  await assertFails(drawBatch());
+  await assertSucceeds(updateDoc(student, { groupId: 1 }));
+  await assertSucceeds(getDoc(group));
+  await assertFails(getDoc(doc(owner, path('group_points', 'class-b_1'))));
+  await assertSucceeds(updateDoc(classRef, { groupPointDivisor: 2 }));
+  await assertSucceeds(setDoc(group, { classId: 'class-a', groupId: 1, points: 2 }));
+  await assertFails(drawBatch(2));
+  await assertFails(drawBatch(3, 'other-draw'));
+  const completeDraw = () => runTransaction(owner, async transaction => {
+    const saved = await transaction.get(draw);
+    if (saved.exists()) return saved.data().card;
+    const cards = doc(owner, path('reward_cards', 'class-a'));
+    await Promise.all([student, classRef, group, preset, cards].map(ref => transaction.get(ref)));
+    recordDraw(transaction);
+    return makeCard().card;
+  });
+  assert.deepEqual(await assertSucceeds(completeDraw()), makeCard().card);
+  assert.deepEqual(await assertSucceeds(completeDraw()), makeCard().card);
+  await assertFails(drawBatch());
+  assert.equal((await getDoc(student)).data().points, -1);
+  await assertSucceeds(getDocs(query(draws, where('studentId', '==', 'student-a'))));
+  await assertFails(deleteDoc(history));
+  await assertFails(deleteDoc(draw));
+  await assertFails(getDoc(doc(teacherDb('teacher-b'), draw.path)));
+  const anonymous = studentDb('student-a');
+  await assertFails(getDoc(doc(anonymous, draw.path)));
+  await assertFails(getDocs(collection(anonymous, draws.path)));
+  await assertFails(setDoc(doc(anonymous, draw.path), makeCard()));
 });
 
 test('持有授權的匿名學生只可讀自己班級，不可改分或讀取明文密碼', async () => {

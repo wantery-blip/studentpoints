@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useRef, useCallback, createContext
 import { createPortal } from 'react-dom';
 import { initializeApp } from 'firebase/app';
 import { 
+  connectAuthEmulator,
   getAuth, 
   signInAnonymously, 
   onAuthStateChanged,
@@ -16,6 +17,7 @@ import {
   sendPasswordResetEmail
 } from 'firebase/auth';
 import { 
+  connectFirestoreEmulator,
   getFirestore, 
   collection, 
   addDoc, 
@@ -23,6 +25,7 @@ import {
   deleteDoc, 
   doc, 
   getDoc,
+  getDocFromServer,
   getDocs,
   setDoc,
   onSnapshot, 
@@ -81,7 +84,11 @@ import {
 // 從環境變數讀取 Firebase 設定，並提供安全預設值以防編譯錯誤
 // Firebase 網頁應用程式設定。請在根目錄的 .env 填入 Firebase Console 提供的值。
 // 注意：Firebase 的網頁設定本來就會包含在前端檔案中；真正的資料保護必須依靠 Firestore 規則。
-const firebaseConfig = {
+const useLocalFirebase = import.meta.env.DEV && import.meta.env.VITE_USE_LOCAL_FIREBASE === 'true';
+const firebaseConfig = useLocalFirebase ? {
+  apiKey: 'demo-api-key', authDomain: 'demo-studentpoints.firebaseapp.com',
+  projectId: 'demo-studentpoints', appId: 'demo-studentpoints'
+} : {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
   authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
   projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
@@ -96,9 +103,13 @@ if (!firebaseConfig.apiKey || !firebaseConfig.authDomain || !firebaseConfig.proj
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
+if (useLocalFirebase) {
+  connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+  connectFirestoreEmulator(db, '127.0.0.1', 8080);
+}
 // 這是 Firestore 資料路徑中的命名空間，並非 Firebase Web App ID。
 // 沿用舊專案資料時，務必與原本的 __app_id 完全相同。
-const appId = import.meta.env.VITE_DATA_NAMESPACE || 'default-app-id';
+const appId = useLocalFirebase ? 'default-app-id' : import.meta.env.VITE_DATA_NAMESPACE || 'default-app-id';
 
 // Firestore 一個 batch 最多可寫入 500 筆。保留餘裕，避免大型班級匯入時失敗。
 const MAX_BATCH_WRITES = 450;
@@ -174,6 +185,70 @@ const cardImageUrl = (cardOrImageKey) => {
 const withCardImages = (cards) => cards.map(card => ({ ...card, imageKey: card.imageKey || card.id || 'class_applause' }));
 const CARD_IMAGE_OPTIONS = DRAW_CARD_DEFAULTS.map(card => ({ id: card.id, name: card.name, file: `${card.id}.jpg` }));
 const drawCardStorageKey = (teacherId) => `studentpoints_draw_cards_${teacherId}`;
+const DRAW_HISTORY_TYPE = '兌點抽卡';
+
+type StudentDrawSession = {
+  id: string;
+  classId: string;
+  studentId: string;
+  presetId: string;
+  cost: number;
+};
+
+type StudentDrawCard = {
+  id: string;
+  name: string;
+  desc: string;
+  imageFile: string;
+  borderColor: string;
+};
+
+type StudentDrawRecord = {
+  classId: string;
+  studentId: string;
+  presetId: string;
+  cost: number;
+  card: StudentDrawCard;
+};
+
+const isDrawPreset = (preset) => preset?.drawCard === true && preset.isRedemption === true &&
+  Number.isSafeInteger(preset.value) && preset.value < 0;
+const studentDraws = (classId: string) => collection(db, 'artifacts', appId, 'public', 'data', 'classes', classId, 'student_draws');
+
+function readDrawSession(key: string): StudentDrawSession | null {
+  try {
+    return JSON.parse(sessionStorage.getItem(key) || 'null');
+  } catch {
+    return null;
+  }
+}
+
+function saveDrawSession(key: string, session: StudentDrawSession | null) {
+  try {
+    if (session) sessionStorage.setItem(key, JSON.stringify(session));
+    else sessionStorage.removeItem(key);
+  } catch { /* Session remains available until this page closes. */ }
+}
+
+function selectStudentDrawCard(cards, random: number): StudentDrawCard {
+  const eligible = cards.filter(card => card && card.enabled !== false && Number.isFinite(Number(card.weight)) && Number(card.weight) > 0);
+  const totalWeight = eligible.reduce((sum, card) => sum + Number(card.weight), 0);
+  if (!eligible.length || !Number.isFinite(totalWeight)) throw new Error('班級目前沒有可抽出的獎卡。');
+  let remaining = random * totalWeight;
+  const card = eligible.find(item => {
+    remaining -= Number(item.weight);
+    return remaining < 0;
+  }) ?? eligible[eligible.length - 1];
+  const defaultFile = `${card.imageKey || card.id}.jpg`;
+  return {
+    id: String(card.id || 'custom').slice(0, 120),
+    name: (String(card.name || '').trim() || '自訂獎卡').slice(0, 120),
+    desc: String(card.desc ?? '').slice(0, 2000),
+    imageFile: CARD_IMAGE_FILE_PATTERN.test(card.imageFile || '') ? card.imageFile
+      : CARD_IMAGE_FILE_PATTERN.test(defaultFile) ? defaultFile : 'class_applause.jpg',
+    borderColor: /^#[0-9a-f]{6}$/i.test(card.borderColor) ? card.borderColor : '#BCE2F7'
+  };
+}
 const teacherDashboardBackgroundUrl = `${import.meta.env.BASE_URL}forest-assets/teacher-dashboard-paper-forest.png`;
 const teacherTopbarOverlayUrl = `${import.meta.env.BASE_URL}forest-assets/teacher-topbar-forest-overlay.png`;
 const honorBoardFrameUrl = `${import.meta.env.BASE_URL}forest-assets/honor-board-frame.png`;
@@ -1709,6 +1784,7 @@ function Dashboard({ user, teacherId, onLogout }) {
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [logoutNotice, setLogoutNotice] = useState('正在將最新資料備份至試算表並安全登出...');
   const autoLogoutStartedRef = useRef(false);
+  const resetIdleTimerRef = useRef<(() => void) | null>(null);
   const logoutWithBackupRef = useRef<((automatic?: boolean) => Promise<void>) | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
   const [showCreateClassModal, setShowCreateClassModal] = useState(false);
@@ -1719,6 +1795,8 @@ function Dashboard({ user, teacherId, onLogout }) {
   const [historyStudent, setHistoryStudent] = useState<any>(null);
   const [historyGroupId, setHistoryGroupId] = useState<number | null>(null);
   const [selectedScoreStudent, setSelectedScoreStudent] = useState<any>(null);
+  const drawSessionKey = `studentpoints_draw_session_${app.options.projectId}_${appId}_${user.uid}`;
+  const [drawSession, setDrawSession] = useState(() => readDrawSession(drawSessionKey));
   const [lastAction, setLastAction] = useState<any>(null);
   const [undoingAction, setUndoingAction] = useState(false);
   const [honorFontScale, setHonorFontScale] = useState(() => {
@@ -1943,12 +2021,17 @@ function Dashboard({ user, teacherId, onLogout }) {
   const topStudents = useMemo(() => {
     return [...displayedStudents].sort((a, b) => b.performanceTotal - a.performanceTotal).slice(0, 9);
   }, [displayedStudents]);
+  const drawStudent = drawSession?.classId === selectedClassId && displayedStudents.find(student =>
+    student.id === drawSession.studentId && student.classId === drawSession.classId);
 
   // 切換班級
   const handleClassChange = (e) => {
     const newId = e.target.value;
     setSelectedClassId(newId);
     setLastAction(null);
+    setHistoryStudent(null);
+    setSelectedScoreStudent(null);
+    setStudentDrawSession(null);
     writeLocal(`last_selected_class_${teacherId}`, newId);
   };
 
@@ -1970,6 +2053,89 @@ function Dashboard({ user, teacherId, onLogout }) {
   const openDrawCards = () => {
     const destination = `${import.meta.env.BASE_URL}draw-card.html?teacher=${encodeURIComponent(teacherId)}`;
     window.open(destination, '_blank', 'noopener');
+  };
+
+  const setStudentDrawSession = (session: StudentDrawSession | null) => {
+    saveDrawSession(drawSessionKey, session);
+    setDrawSession(session);
+  };
+
+  const openStudentDraw = (student, preset) => {
+    if (student.classId !== selectedClassId || !isDrawPreset(preset)) return;
+    setStudentDrawSession({
+      id: doc(studentDraws(selectedClassId)).id,
+      classId: selectedClassId,
+      studentId: student.id,
+      presetId: preset.id,
+      cost: -preset.value
+    });
+    setSelectedScoreStudent(null);
+  };
+
+  const saveStudentDraw = async (session: StudentDrawSession) => {
+    const { id, classId, studentId, presetId, cost } = session;
+    const drawRef = doc(studentDraws(classId), id);
+    const studentRef = doc(db, 'artifacts', appId, 'public', 'data', 'student_points', studentId);
+    const classRef = doc(db, 'artifacts', appId, 'public', 'data', 'classes', classId);
+    const presetRef = doc(db, 'artifacts', appId, 'public', 'data', 'reward_presets', presetId);
+    const cardsRef = doc(db, 'artifacts', appId, 'public', 'data', 'reward_cards', classId);
+    const historyRef = doc(db, 'artifacts', appId, 'public', 'data', 'point_history', id);
+    const random = Math.random();
+
+    const result = await runTransaction(db, async transaction => {
+      const saved = await transaction.get(drawRef);
+      if (saved.exists()) {
+        const result = saved.data() as StudentDrawRecord;
+        if (result.studentId !== studentId || result.presetId !== presetId || result.cost !== cost) {
+          throw new Error('此抽卡紀錄與目前的兌獎項目不符。');
+        }
+        return { card: result.card };
+      }
+      const [studentSnap, classSnap, presetSnap, cardsSnap] = await Promise.all([
+        transaction.get(studentRef), transaction.get(classRef), transaction.get(presetRef), transaction.get(cardsRef)
+      ]);
+      const student = studentSnap.data();
+      const currentClass = classSnap.data();
+      const preset = presetSnap.data();
+      if (student?.classId !== classId || currentClass?.teacherId !== teacherId) {
+        throw new Error('找不到這個班級的學生。');
+      }
+      if (!isDrawPreset(preset) || preset.classId !== teacherId || preset.value !== -cost) {
+        throw new Error('兌點抽卡項目已變更，請關閉後重新選擇。');
+      }
+      const groupPoints = {};
+      const includeGroup = currentClass.includeGroupPointsInIndividualTotal !== false;
+      if (includeGroup && student.groupId != null) {
+        const groupRef = doc(db, 'artifacts', appId, 'public', 'data', 'group_points', `${classId}_${student.groupId}`);
+        const group = await transaction.get(groupRef);
+        groupPoints[student.groupId] = group.data()?.points ?? 0;
+      }
+      if (availablePointsFor(student, groupPoints, currentClass.groupPointDivisor, includeGroup) < cost) {
+        throw new Error('可兌換點數不足，無法抽卡。');
+      }
+      const configuredCards = cardsSnap.data()?.cards;
+      const card = selectStudentDrawCard(Array.isArray(configuredCards) ? configuredCards : DRAW_CARD_DEFAULTS, random);
+      const reason = `${DRAW_HISTORY_TYPE}：${card.name}`;
+      const groupId = student.groupId ?? null;
+      transaction.update(studentRef, {
+        points: pointValue(student.points) - cost,
+        performancePoints: performanceBasePointsFor(student),
+        lastReason: reason,
+        lastUpdate: serverTimestamp(),
+        lastDrawId: id
+      });
+      transaction.set(historyRef, {
+        classId, studentId, teacherId, change: -cost, reason, groupId,
+        type: DRAW_HISTORY_TYPE, eventId: id, createdAt: serverTimestamp()
+      });
+      transaction.set(drawRef, { classId, studentId, presetId, cost, card, createdAt: serverTimestamp() });
+      return { card, log: {
+        type: DRAW_HISTORY_TYPE, studentId, studentNumber: student.studentNumber || '',
+        studentName: student.name, change: -cost, reason, groupId: groupId ?? ''
+      } };
+    });
+    if (result.log) sendScoreLog([result.log]);
+    return result.card;
   };
 
   // 更新班級分組數量
@@ -2150,10 +2316,12 @@ function Dashboard({ user, teacherId, onLogout }) {
         void logoutWithBackupRef.current?.(true);
       }, IDLE_LIMIT_MS);
     };
+    resetIdleTimerRef.current = resetIdleTimer;
     const events: Array<keyof WindowEventMap> = ['pointerdown', 'pointermove', 'keydown', 'touchstart', 'scroll'];
     events.forEach(eventName => window.addEventListener(eventName, resetIdleTimer, { passive: true }));
     resetIdleTimer();
     return () => {
+      resetIdleTimerRef.current = null;
       if (timer) window.clearTimeout(timer);
       events.forEach(eventName => window.removeEventListener(eventName, resetIdleTimer));
     };
@@ -2516,6 +2684,7 @@ function Dashboard({ user, teacherId, onLogout }) {
       ]);
       if (!historySnap.exists()) throw new Error('ALREADY_REVERTED');
       if (!studentSnap.exists()) throw new Error('找不到學生資料');
+      if (historySnap.data().type === DRAW_HISTORY_TYPE) throw new Error('抽卡扣點與獎卡紀錄必須一併保留');
       const current = studentSnap.data();
       const availablePoints = pointValue(current.points);
       const performancePoints = performanceBasePointsFor(current);
@@ -3472,12 +3641,25 @@ function Dashboard({ user, teacherId, onLogout }) {
           student={selectedScoreStudent}
           presets={actionPresets}
           onUpdatePoints={updatePoints}
+          onOpenDraw={openStudentDraw}
           onClose={() => setSelectedScoreStudent(null)}
+        />
+      )}
+
+      {drawSession && drawStudent && (
+        <StudentDrawModal
+          key={drawSession.id}
+          student={drawStudent}
+          session={drawSession}
+          onDraw={saveStudentDraw}
+          onActivity={() => resetIdleTimerRef.current?.()}
+          onClose={() => setStudentDrawSession(null)}
         />
       )}
 
       {historyStudent && (
         <StudentHistoryModal
+          key={historyStudent.id}
           student={historyStudent}
           classId={selectedClassId}
           onRevertEntry={(entry) => handleRevertStudentEntry(historyStudent, entry)}
@@ -4255,6 +4437,7 @@ function ManagePresetsModal({ onClose = () => {}, presets, teacherId, embedded =
   const [label, setLabel] = useState('');
   const [value, setValue] = useState('');
   const [isRedemption, setIsRedemption] = useState(false);
+  const [drawCard, setDrawCard] = useState(false);
   const positivePreset = presets.find(preset => preset.presetKey === 'positive') || BUILT_IN_PRESETS[0];
   const negativePreset = presets.find(preset => preset.presetKey === 'negative') || BUILT_IN_PRESETS[1];
   const [defaultValues, setDefaultValues] = useState({
@@ -4292,22 +4475,42 @@ function ManagePresetsModal({ onClose = () => {}, presets, teacherId, embedded =
   const handleAdd = async (e) => {
     e.preventDefault();
     if (!label.trim() || !value) return;
+    const points = Number(value);
+    if (!Number.isSafeInteger(points) || (isRedemption && points === 0)) {
+      notify('請輸入有效的整數點數。', 'error');
+      return;
+    }
     try {
       await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'reward_presets'), {
         label: label.trim(),
-        value: isRedemption ? -Math.abs(parseInt(value)) : parseInt(value),
+        value: isRedemption ? -Math.abs(points) : points,
         isRedemption,
+        drawCard: isRedemption && drawCard,
         classId: teacherId, 
         createdAt: serverTimestamp()
       });
       setLabel('');
       setValue('');
       setIsRedemption(false);
+      setDrawCard(false);
       notify('已新增獎勵項目');
     } catch (err) {
       console.error(err);
       if (reportQuotaError(err)) return;
       notify('新增失敗', 'error');
+    }
+  };
+
+  const changeDrawPreset = async (preset) => {
+    try {
+      await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'reward_presets', preset.id), {
+        drawCard: !preset.drawCard
+      });
+      notify(preset.drawCard ? '已改回一般兌獎' : '已設為兌點抽卡');
+    } catch (error) {
+      console.error(error);
+      if (reportQuotaError(error)) return;
+      notify('無法更新兌獎項目', 'error');
     }
   };
 
@@ -4375,9 +4578,16 @@ function ManagePresetsModal({ onClose = () => {}, presets, teacherId, embedded =
             </button>
             </div>
             <label className="flex items-center gap-2 text-xs text-amber-800 cursor-pointer">
-              <input type="checkbox" checked={isRedemption} onChange={e => setIsRedemption(e.target.checked)} />
+              <input type="checkbox" checked={isRedemption} onChange={e => {
+                setIsRedemption(e.target.checked);
+                if (!e.target.checked) setDrawCard(false);
+              }} />
               學生兌獎項目（扣除點數，但不標示為扣分）
             </label>
+            {isRedemption && <label className="flex items-center gap-2 text-xs text-amber-800 cursor-pointer">
+              <input type="checkbox" checked={drawCard} onChange={e => setDrawCard(e.target.checked)} />
+              開啟扭蛋機，抽出並記錄獎卡
+            </label>}
           </form>
         </div>
 
@@ -4394,11 +4604,18 @@ function ManagePresetsModal({ onClose = () => {}, presets, teacherId, embedded =
                   <span className={`font-bold w-14 text-center ${p.isRedemption ? 'text-amber-700' : p.value > 0 ? 'text-blue-600' : 'text-red-600'}`}>
                     {p.isRedemption ? `兌 −${Math.abs(p.value)}` : p.value > 0 ? `+${p.value}` : p.value}
                   </span>
-                  <span className="text-slate-700 font-medium">{p.label}{p.isRedemption && <span className="ml-1 text-xs text-amber-700">兌獎</span>}</span>
+                  <span className="text-slate-700 font-medium">{p.label}{p.isRedemption && <span className="ml-1 text-xs text-amber-700">{isDrawPreset(p) ? '兌點抽卡' : '兌獎'}</span>}</span>
                 </div>
-                <button onClick={() => handleDelete(p.id, p.label)} className="text-slate-400 hover:text-red-500 p-1">
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                <div className="flex shrink-0 items-center gap-2">
+                  {p.isRedemption && Number.isSafeInteger(p.value) && p.value < 0 && (
+                    <button type="button" onClick={() => changeDrawPreset(p)} className="rounded border border-amber-200 px-2 py-1 text-xs text-amber-800 hover:bg-amber-50">
+                      {p.drawCard ? '改為一般兌獎' : '設為兌點抽卡'}
+                    </button>
+                  )}
+                  <button onClick={() => handleDelete(p.id, p.label)} className="text-slate-400 hover:text-red-500 p-1" aria-label={`刪除 ${p.label}`}>
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
             ))
           )}
@@ -4611,12 +4828,16 @@ function SettingsModal({ onClose, classId, teacherUid, currentEmail, currentBack
   const handleDeleteClass = (classItem) => {
     askConfirm(
       '刪除班級資料確認',
-      `確定刪除「${classItem.name}」的 Firebase 班級、小組、學生與點數歷程嗎？此動作無法復原。Google 試算表既有分頁不會被刪除。`,
+      `確定刪除「${classItem.name}」的 Firebase 班級、小組、學生、點數歷程與獎卡紀錄嗎？此動作無法復原。Google 試算表既有分頁不會被刪除。`,
       async () => {
         try {
-          const base = ['student_points', 'point_history', 'group_points'];
-          for (const collectionName of base) {
-            const snapshot = await getDocs(query(collection(db, 'artifacts', appId, 'public', 'data', collectionName), where('classId', '==', classItem.id)));
+          const classData = (name: string) => query(
+            collection(db, 'artifacts', appId, 'public', 'data', name),
+            where('classId', '==', classItem.id)
+          );
+          const records = [classData('student_points'), studentDraws(classItem.id), classData('point_history'), classData('group_points')];
+          for (const recordsQuery of records) {
+            const snapshot = await getDocs(recordsQuery);
             const docs = snapshot.docs;
             for (let start = 0; start < docs.length; start += MAX_BATCH_WRITES) {
               const batch = writeBatch(db);
@@ -5193,6 +5414,7 @@ function GroupHistoryModal({ groupId, groupName, classId, onClose }) {
 
 // --- 學生個人加扣分歷程 ---
 function StudentHistoryModal({ student, classId, onRevertEntry, onClose }) {
+  const [tab, setTab] = useState<'points' | 'cards'>('points');
   const [entries, setEntries] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -5227,12 +5449,20 @@ function StudentHistoryModal({ student, classId, onRevertEntry, onClose }) {
       <div className="bg-white rounded-xl shadow-2xl w-full max-w-md max-h-[80vh] overflow-hidden animate-fade-in-up">
         <div className="bg-indigo-600 p-4 flex items-center justify-between">
           <div>
-            <h3 className="text-white font-bold flex items-center gap-2"><History className="w-5 h-5" /> {student.name} 的加扣分紀錄</h3>
+            <h3 className="text-white font-bold flex items-center gap-2"><History className="w-5 h-5" /> {student.name} 的紀錄</h3>
             <p className="text-indigo-100 text-xs mt-1">座號 {student.studentNumber || '未設定'}</p>
           </div>
           <button type="button" onClick={onClose} className="text-white/80 hover:text-white p-1" aria-label="關閉紀錄"><X className="w-5 h-5" /></button>
         </div>
-        <div className="overflow-y-auto max-h-[60vh] p-4">
+        <div className="flex border-b border-slate-200 px-4">
+          {([['points', '加扣分紀錄'], ['cards', '抽獎卡紀錄']] as const).map(([id, label]) => (
+            <button type="button" key={id} aria-pressed={tab === id} onClick={() => setTab(id)}
+              className={`border-b-2 px-3 py-2.5 text-sm font-bold ${tab === id ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-slate-600'}`}>
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="overflow-y-auto max-h-[60vh] p-4" hidden={tab !== 'points'}>
           {loading ? (
             <div className="py-10 text-center text-slate-400"><Loader2 className="w-6 h-6 animate-spin mx-auto mb-2" />載入紀錄中...</div>
           ) : error ? (
@@ -5242,7 +5472,7 @@ function StudentHistoryModal({ student, classId, onRevertEntry, onClose }) {
           ) : (
             <div className="space-y-2">
               {entries.map(entry => {
-                const canRevert = Boolean(onRevertEntry) && entry.type !== '小組加扣分' && entry.type !== '小組結算';
+                const canRevert = Boolean(onRevertEntry) && !['小組加扣分', '小組結算', DRAW_HISTORY_TYPE].includes(entry.type);
                 return (
                   <div key={entry.id} className="border border-slate-100 rounded-lg p-3 flex items-center gap-3">
                     <span className={`shrink-0 font-black text-lg ${entry.change >= 0 ? 'text-indigo-600' : 'text-red-500'}`}>
@@ -5269,13 +5499,140 @@ function StudentHistoryModal({ student, classId, onRevertEntry, onClose }) {
             </div>
           )}
         </div>
+        {tab === 'cards' && <StudentDrawHistory classId={classId} studentId={student.id} />}
       </div>
     </div>
   );
 }
 
+function StudentDrawHistory({ classId, studentId }: { classId: string; studentId: string }) {
+  const [records, setRecords] = useState<(StudentDrawRecord & { id: string; createdAt?: { toMillis: () => number } })[] | null>(null);
+  const [error, setError] = useState(false);
+
+  useEffect(() => onSnapshot(query(studentDraws(classId), where('studentId', '==', studentId)), snapshot => {
+    setRecords(snapshot.docs
+      .map(item => ({ ...item.data() as StudentDrawRecord, id: item.id, createdAt: item.data().createdAt }))
+      .sort((a, b) => (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0)));
+  }, snapshotError => {
+    console.error('讀取學生抽獎卡紀錄失敗', snapshotError);
+    setError(true);
+  }), [classId, studentId]);
+
+  return <div className="max-h-[60vh] space-y-2 overflow-y-auto p-4">
+    {error ? <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">無法載入抽卡紀錄，請確認網路及 Firestore 規則。</p>
+      : !records ? <p className="py-8 text-center text-sm text-slate-500" role="status">載入抽卡紀錄中…</p>
+      : records.length === 0 ? <p className="py-8 text-center text-sm text-slate-500">這位學生目前還沒有抽卡紀錄。</p>
+      : records.map(({ id, card, cost, createdAt }) => (
+        <article key={id} className="flex items-start gap-3 rounded-lg border border-slate-200 p-3">
+          <img className="w-14 shrink-0 rounded border border-slate-100 bg-amber-50 object-contain"
+            src={cardImageUrl(card)} alt="" loading="lazy" />
+          <div className="min-w-0 flex-1">
+            <h4 className="break-words font-bold text-slate-800">{card.name}</h4>
+            {card.desc && <p className="whitespace-pre-wrap break-words text-sm text-slate-600">{card.desc}</p>}
+            <p className="mt-1 text-xs text-slate-500">{createdAt
+              ? new Date(createdAt.toMillis()).toLocaleString('zh-TW', { hour12: false })
+              : '剛剛'} · 扣 {cost} 點</p>
+          </div>
+        </article>
+      ))}
+  </div>;
+}
+
+function StudentDrawModal({ student, session, onDraw, onActivity, onClose }: {
+  student: any;
+  session: StudentDrawSession;
+  onDraw: (session: StudentDrawSession) => Promise<StudentDrawCard>;
+  onActivity: () => void;
+  onClose: () => void;
+}) {
+  const frameRef = useRef<HTMLIFrameElement>(null);
+  const pending = useRef(false);
+  const savedCard = useRef<StudentDrawCard | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [finished, setFinished] = useState(false);
+  const [error, setError] = useState('');
+  const handleDraw = useRef(onDraw);
+  handleDraw.current = onDraw;
+  const activity = useRef(onActivity);
+  activity.current = onActivity;
+
+  const post = (type: string, card: StudentDrawCard | null = null) =>
+    frameRef.current?.contentWindow?.postMessage({ type, card }, window.location.origin);
+
+  useEffect(() => {
+    let active = true;
+    getDocFromServer(doc(studentDraws(session.classId), session.id)).then(snapshot => {
+      const saved = snapshot.data() as StudentDrawRecord | undefined;
+      if (active && !pending.current && saved && saved.studentId === session.studentId &&
+          saved.presetId === session.presetId && saved.cost === session.cost) {
+        savedCard.current = saved.card;
+        setFinished(true);
+        post('student-draw-restore', saved.card);
+      }
+    }).catch(() => { /* The transaction will surface any error when the teacher starts a draw. */ });
+    return () => { active = false; };
+  }, [session]);
+
+  useEffect(() => {
+    const handleDrawRequest = async (event: MessageEvent) => {
+      if (event.origin !== window.location.origin || event.source !== frameRef.current?.contentWindow) return;
+      if (event.data?.type === 'student-draw-activity') {
+        activity.current();
+        return;
+      }
+      if (event.data?.type !== 'student-draw-start' || pending.current || savedCard.current) return;
+      pending.current = true;
+      setBusy(true);
+      setError('');
+      try {
+        const card = await handleDraw.current(session);
+        savedCard.current = card;
+        setFinished(true);
+        post('student-draw-result', card);
+      } catch (failure) {
+        const code = (failure as { code?: string }).code;
+        setError(code === 'permission-denied' ? '無法存取抽卡資料，請確認已套用新版 Firestore 規則。'
+          : code ? '未能確認抽卡結果，請重試同一次抽卡。'
+          : failure instanceof Error ? failure.message : '抽卡失敗，請重試。');
+        post('student-draw-retry');
+      } finally {
+        pending.current = false;
+        setBusy(false);
+      }
+    };
+    window.addEventListener('message', handleDrawRequest);
+    return () => window.removeEventListener('message', handleDrawRequest);
+  }, [session]);
+
+  return createPortal(
+    <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/55 p-2 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="student-draw-title">
+      <div className="flex h-full max-h-[54rem] w-full max-w-6xl flex-col overflow-hidden rounded-xl bg-white">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-4 py-2 text-amber-950">
+          <div className="min-w-0">
+            <h3 className="truncate font-bold" id="student-draw-title">{student.studentNumber || '未編號'}　{student.name} · 兌點抽卡</h3>
+            <p className="text-xs" role="status">{busy ? '正在儲存抽卡結果…' : finished
+              ? `已扣 ${session.cost} 點，獎卡已記錄`
+              : `轉動扭蛋需扣 ${session.cost} 點 · 目前可用 ${formatPoints(student.availablePoints)} 點`}</p>
+          </div>
+          <button autoFocus type="button" disabled={busy} onClick={() => { if (!pending.current) onClose(); }}
+            className="shrink-0 rounded border border-amber-300 px-3 py-1.5 text-sm font-bold hover:bg-amber-100 disabled:opacity-40">
+            {finished ? '返回班級' : '關閉'}
+          </button>
+        </div>
+        {error && <p role="alert" className="shrink-0 bg-red-50 px-4 py-2 text-sm text-red-800">{error}</p>}
+        <iframe ref={frameRef} className="min-h-0 w-full flex-1 border-0" title="學生兌點扭蛋機"
+          src={`${import.meta.env.BASE_URL}draw-card.html?mode=student-draw`}
+          onLoad={() => {
+            if (savedCard.current) post('student-draw-restore', savedCard.current);
+            else if (!pending.current) post('student-draw-ready');
+          }} />
+      </div>
+    </div>, document.body
+  );
+}
+
 // --- 共用加扣分面板與精簡學生卡 ---
-function SharedScorePanel({ student, presets, onUpdatePoints, onClear }) {
+function SharedScorePanel({ student, presets, onUpdatePoints, onOpenDraw, onClear }) {
   const [customOpen, setCustomOpen] = useState(false);
   const [customPoints, setCustomPoints] = useState('');
   const [customReason, setCustomReason] = useState('');
@@ -5322,17 +5679,20 @@ function SharedScorePanel({ student, presets, onUpdatePoints, onClear }) {
         </div>
         {presets.map(preset => {
           const isRedeem = Boolean(preset.isRedemption);
+          const opensDraw = isDrawPreset(preset);
           const needed = Math.abs(Number(preset.value));
           const insufficient = Boolean(student) && isRedeem && currentAvailable < needed;
           return (
             <button
               key={preset.id}
               disabled={!student || updating || insufficient}
-              onClick={() => applyScore(preset.value, isRedeem ? `兌獎：${preset.label}` : preset.label, isRedeem, isRedeem ? 'available' : 'both')}
+              onClick={() => opensDraw
+                ? onOpenDraw(student, preset)
+                : applyScore(preset.value, isRedeem ? `兌獎：${preset.label}` : preset.label, isRedeem, isRedeem ? 'available' : 'both')}
               title={insufficient ? `可兌換點數不足（目前 ${formatPoints(currentAvailable)} 分，需要 ${needed} 分）` : undefined}
               className={`h-20 rounded-lg border px-1 text-center text-sm font-bold transition disabled:opacity-40 disabled:cursor-not-allowed ${isRedeem ? 'border-amber-200 text-amber-800 bg-amber-50 hover:bg-amber-100' : preset.value > 0 ? 'border-blue-200 text-blue-700 bg-blue-50 hover:bg-blue-100' : 'border-pink-200 text-pink-700 bg-pink-50 hover:bg-pink-100'}`}
             >
-              <span className="block text-base leading-none">{isRedeem ? `兌 −${needed}` : preset.value > 0 ? `+${preset.value}` : preset.value}</span>
+              <span className="block text-base leading-none">{opensDraw ? `抽卡 −${needed}` : isRedeem ? `兌 −${needed}` : preset.value > 0 ? `+${preset.value}` : preset.value}</span>
               <span className="block mt-1 truncate">{preset.label}</span>
               {insufficient && <span className="block text-[10px] font-bold text-red-600 mt-0.5">點數不足</span>}
             </button>
@@ -5375,7 +5735,7 @@ function SharedScorePanel({ student, presets, onUpdatePoints, onClear }) {
   );
 }
 
-function SharedScoreModal({ student, presets, onUpdatePoints, onClose }) {
+function SharedScoreModal({ student, presets, onUpdatePoints, onOpenDraw, onClose }) {
   return createPortal(
     <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/45 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label={`${student.name} 的加扣分`}>
       <div className="forest-score-modal w-full max-w-3xl overflow-hidden rounded-2xl bg-[#fffef9] shadow-2xl animate-fade-in-up">
@@ -5387,7 +5747,7 @@ function SharedScoreModal({ student, presets, onUpdatePoints, onClose }) {
           <button type="button" onClick={onClose} className="rounded-full p-2 text-white/85 hover:bg-white/15 hover:text-white" aria-label="關閉加扣分視窗"><X className="h-5 w-5" /></button>
         </div>
         <div className="p-4 sm:p-5">
-          <SharedScorePanel student={student} presets={presets} onUpdatePoints={onUpdatePoints} onClear={onClose} />
+          <SharedScorePanel student={student} presets={presets} onUpdatePoints={onUpdatePoints} onOpenDraw={onOpenDraw} onClear={onClose} />
           <p className="mt-1 text-center text-xs text-slate-500">加扣分項目可在「系統設定」中調整；套用後會立即同步積分與紀錄。</p>
         </div>
       </div>
@@ -5411,9 +5771,9 @@ const CompactStudentCard = React.memo(function CompactStudentCard({ student, sel
   const performanceScore = student.performanceTotal ?? performanceBasePointsFor(student);
   const growthStage = growthStageFor(performanceScore, growthThresholds);
   const activate = () => onSelect(student);
-  return <div role="button" tabIndex={0} onClick={activate} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); activate(); } }} className={`forest-student-card min-h-24 rounded-xl border p-2 cursor-pointer transition shadow-sm ${selected ? 'border-indigo-500 ring-2 ring-indigo-200 bg-indigo-50' : 'border-slate-200 bg-white hover:border-indigo-300 hover:shadow-md'}`} style={illustratedCardStyle(style, growthStage, availableScore, performanceScore, fontScale)} title="點選後開啟加扣分視窗">
+  return <div role="button" tabIndex={0} onClick={activate} onKeyDown={event => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); activate(); } }} className={`forest-student-card min-h-24 rounded-xl border p-2 cursor-pointer transition shadow-sm ${selected ? 'border-indigo-500 ring-2 ring-indigo-200 bg-indigo-50' : 'border-slate-200 bg-white hover:border-indigo-300 hover:shadow-md'}`} style={illustratedCardStyle(style, growthStage, availableScore, performanceScore, fontScale)} title="點選後開啟加扣分視窗">
     <span className="forest-student-seat" style={{ fontSize: `${0.75 * fontScale}rem` }}>{student.studentNumber || '#'}</span>
-    <button type="button" onClick={event => { event.stopPropagation(); onShowHistory(student); }} className={`forest-student-name truncate hover:underline focus:outline-none ${isThreeCharacterName(student.name) ? 'forest-name-three' : ''}`} style={{ fontSize: `clamp(${1.12 * fontScale}rem, ${16.8 * fontScale}cqi, ${1.44 * fontScale}rem)` }} title="查看加扣分紀錄">{student.name}</button>
+    <button type="button" onClick={event => { event.stopPropagation(); onShowHistory(student); }} className={`forest-student-name truncate hover:underline focus:outline-none ${isThreeCharacterName(student.name) ? 'forest-name-three' : ''}`} style={{ fontSize: `clamp(${1.12 * fontScale}rem, ${16.8 * fontScale}cqi, ${1.44 * fontScale}rem)` }} title="查看加扣分與抽獎卡紀錄">{student.name}</button>
     {style !== 'forest' && typeof student.nickname === 'string' && <div className="ocean-student-nickname">{student.nickname.trim()}</div>}
     <div className={`forest-student-score ${availableScore < 0 ? 'forest-student-score-negative' : ''}`} style={{ fontSize: `clamp(${0.92 * fontScale}rem, ${13.2 * fontScale}cqi, ${1.12 * fontScale}rem)` }} title={`可用 ${formatStudentCardPoints(availableScore)} / 累積 ${formatStudentCardPoints(performanceScore)}`}>
       <span className="forest-score-available" aria-label={`可用 ${formatStudentCardPoints(availableScore)}`}>{formatStudentCardPoints(availableScore)}</span>

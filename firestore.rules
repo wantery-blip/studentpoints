@@ -22,6 +22,19 @@ service cloud.firestore {
       function classPath(classId) {
         return /databases/$(database)/documents/artifacts/$(namespace)/public/data/classes/$(classId);
       }
+      function studentPath(studentId) {
+        return /databases/$(database)/documents/artifacts/$(namespace)/public/data/student_points/$(studentId);
+      }
+      function drawPath(classId, drawId) {
+        return /databases/$(database)/documents/artifacts/$(namespace)/public/data/classes/$(classId)/student_draws/$(drawId);
+      }
+      function groupPointPath(classId, groupId) {
+        return /databases/$(database)/documents/artifacts/$(namespace)/public/data/group_points/$(classId + '_' + string(groupId));
+      }
+      function validDrawPreset(data) {
+        return data.get('drawCard', false) == false ||
+          (data.drawCard == true && data.get('isRedemption', false) == true && data.value < 0);
+      }
       function codePath(code) {
         return /databases/$(database)/documents/artifacts/$(namespace)/public/data/class_codes/$(code);
       }
@@ -141,6 +154,55 @@ service cloud.firestore {
             request.resource.data.groupNames is map) &&
           getAfter(codePath(request.resource.data.classCode)).data.classId == classId;
         allow delete: if isOwner(resource.data.teacherId);
+
+        match /student_draws/{drawId} {
+          function validCard(card) {
+            return card is map && card.keys().hasOnly(['id','name','desc','imageFile','borderColor']) &&
+              card.id is string && card.id.size() > 0 && card.id.size() <= 120 &&
+              card.name is string && card.name.size() > 0 && card.name.size() <= 120 &&
+              card.desc is string && card.desc.size() <= 2000 &&
+              card.imageFile is string && card.imageFile.matches('(?i)^[a-z0-9][a-z0-9._-]{0,80}[.](jpg|jpeg|png|webp)$') &&
+              card.borderColor is string && card.borderColor.matches('^#[a-fA-F0-9]{6}$');
+          }
+          function agreesWithPreset(draw) {
+            let preset = get(/databases/$(database)/documents/artifacts/$(namespace)/public/data/reward_presets/$(draw.presetId)).data;
+            return preset.classId == teacherId() && preset.drawCard == true &&
+              preset.isRedemption == true && preset.value == -draw.cost;
+          }
+          function groupCredit(ownerClass, groupId) {
+            return ownerClass.get('includeGroupPointsInIndividualTotal', true) == false || groupId == null ||
+              !exists(groupPointPath(classId, groupId))
+              ? 0
+              : get(groupPointPath(classId, groupId)).data.points / float(ownerClass.get('groupPointDivisor', 1));
+          }
+          function matchesTransaction(draw) {
+            let student = get(studentPath(draw.studentId)).data;
+            let updatedStudent = getAfter(studentPath(draw.studentId)).data;
+            let history = getAfter(/databases/$(database)/documents/artifacts/$(namespace)/public/data/point_history/$(drawId)).data;
+            return student.classId == classId && updatedStudent.classId == classId &&
+              student.points + groupCredit(get(classPath(classId)).data, student.get('groupId', null)) >= draw.cost &&
+              updatedStudent.points == student.points - draw.cost &&
+              updatedStudent.performancePoints == student.get('performancePoints', student.points) &&
+              updatedStudent.lastUpdate == request.time &&
+              updatedStudent.lastDrawId == drawId &&
+              history.classId == classId && history.studentId == draw.studentId &&
+              history.change == -draw.cost && history.type == '兌點抽卡' &&
+              history.eventId == drawId && history.createdAt == request.time;
+          }
+          // 班級代碼只開放班級查分。個人獲卡紀錄目前僅供班級老師存取。
+          allow get, list: if ownsClass(classId);
+          allow create: if ownsClass(classId) && isTeacher() &&
+            request.resource.data.keys().hasOnly(['classId','studentId','presetId','cost','card','createdAt']) &&
+            request.resource.data.classId == classId &&
+            request.resource.data.studentId is string && request.resource.data.studentId.size() > 0 &&
+            request.resource.data.presetId is string && request.resource.data.presetId.size() > 0 &&
+            request.resource.data.cost is int && request.resource.data.cost > 0 &&
+            request.resource.data.createdAt == request.time &&
+            validCard(request.resource.data.card) &&
+            agreesWithPreset(request.resource.data) && matchesTransaction(request.resource.data);
+          allow update: if false;
+          allow delete: if ownsClass(classId) && !existsAfter(studentPath(resource.data.studentId));
+        }
       }
 
       // 代碼索引：只允許按完整代碼 get，不允許列出所有班級代碼。
@@ -184,6 +246,11 @@ service cloud.firestore {
 
       // 學生積分：學生有正確班級授權才可讀，所有修改由班級所屬教師操作。
       match /student_points/{studentId} {
+        function validDrawLink() {
+          let data = request.resource.data;
+          let draw = getAfter(drawPath(data.classId, data.lastDrawId)).data;
+          return draw.studentId == studentId && draw.createdAt == request.time;
+        }
         allow get, list: if canReadClass(resource.data.classId);
         allow create: if ownsClass(request.resource.data.classId) &&
           request.resource.data.keys().hasAll(['name','studentNumber','points','performancePoints','classId']) &&
@@ -197,8 +264,9 @@ service cloud.firestore {
         allow update: if ownsClass(resource.data.classId) &&
           request.resource.data.classId == resource.data.classId &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-            'name','studentNumber','gender','points','performancePoints','groupId','lastReason','lastUpdate'
+            'name','studentNumber','gender','points','performancePoints','groupId','lastReason','lastUpdate','lastDrawId'
           ]) && request.resource.data.points is number &&
+          (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['lastDrawId']) || validDrawLink()) &&
           (!request.resource.data.keys().hasAny(['performancePoints']) ||
             request.resource.data.performancePoints is number) &&
           // Existing students can remain without this field until their next edit.
@@ -224,16 +292,22 @@ service cloud.firestore {
           request.resource.data.reason is string &&
           request.resource.data.type is string &&
           request.resource.data.eventId is string &&
+          (request.resource.data.type != '兌點抽卡' ||
+            getAfter(drawPath(request.resource.data.classId, historyId)).data.createdAt == request.time) &&
           (!request.resource.data.keys().hasAny(['groupId']) || request.resource.data.groupId is int ||
             request.resource.data.groupId == null) &&
           request.resource.data.createdAt == request.time;
         allow update: if false;
-        allow delete: if ownsClass(resource.data.classId);
+        allow delete: if ownsClass(resource.data.classId) &&
+          (resource.data.type != '兌點抽卡' || !existsAfter(drawPath(resource.data.classId, historyId)));
       }
 
       // 小組分數獨立保存；班級設定可決定是否將「小組分數 ÷ N」併入個人總積分。
       match /group_points/{groupPointId} {
         allow get, list: if canReadClass(resource.data.classId);
+        // 兌獎交易可讀取尚未有分數的小組文件，視為零分。
+        allow get: if resource == null && groupPointId.matches('.+_[0-9]+') &&
+          ownsClass(groupPointId.replace('_[0-9]+$', ''));
         allow create: if ownsClass(request.resource.data.classId) &&
           request.resource.data.keys().hasOnly(['classId','groupId','points','updatedAt']) &&
           request.resource.data.classId is string && request.resource.data.groupId is int &&
@@ -252,11 +326,13 @@ service cloud.firestore {
         allow create: if isOwner(request.resource.data.classId) &&
           request.resource.data.keys().hasAll(['label','value','classId']) &&
           request.resource.data.label is string && request.resource.data.value is int &&
-          (!request.resource.data.keys().hasAny(['isRedemption']) || request.resource.data.isRedemption is bool);
+          (!request.resource.data.keys().hasAny(['isRedemption']) || request.resource.data.isRedemption is bool) &&
+          validDrawPreset(request.resource.data);
         allow update: if isOwner(resource.data.classId) &&
           request.resource.data.classId == resource.data.classId &&
           request.resource.data.label is string && request.resource.data.value is int &&
-          (!request.resource.data.keys().hasAny(['isRedemption']) || request.resource.data.isRedemption is bool);
+          (!request.resource.data.keys().hasAny(['isRedemption']) || request.resource.data.isRedemption is bool) &&
+          validDrawPreset(request.resource.data);
         allow delete: if isOwner(resource.data.classId);
       }
 

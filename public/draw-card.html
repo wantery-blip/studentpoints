@@ -1599,11 +1599,15 @@
       }
     ];
 
+    const pageParams = new URLSearchParams(window.location.search);
+    const studentDrawMode = pageParams.get('mode') === 'student-draw';
+    let studentDrawReady = false;
+
     // 從積分平台的「設定 → 抽獎卡」讀取教師自訂的卡片名稱、說明與權重。
     // 未設定時維持本頁內建的完整手繪 SVG 卡片；設定僅使用相同網站、相同瀏覽器的 localStorage。
     try {
-      const teacherId = new URLSearchParams(window.location.search).get('teacher') || '';
-      const saved = JSON.parse(localStorage.getItem(`studentpoints_draw_cards_${teacherId}`) || 'null');
+      const teacherId = pageParams.get('teacher') || '';
+      const saved = studentDrawMode ? null : JSON.parse(localStorage.getItem(`studentpoints_draw_cards_${teacherId}`) || 'null');
       if (Array.isArray(saved) && saved.length) {
         const baseCards = new Map(CARDS_DATA.map(card => [card.id, card]));
         const configuredCards = saved.filter(card => card.enabled !== false && Number(card.weight) > 0).map((card, index) => {
@@ -1851,8 +1855,21 @@
         rareBadge.style.display = 'none';
       }
 
-      // 檢查是否有老師自訂上傳圖片
-      if (customImages[card.id]) {
+      if (studentDrawMode) {
+        const title = document.createElement('h2');
+        title.className = 'reward-card-title';
+        title.textContent = card.name;
+        const illustration = document.createElement('div');
+        illustration.className = 'reward-card-illustration';
+        const image = document.createElement('img');
+        image.src = `reward-cards/${encodeURIComponent(card.imageFile)}`;
+        image.alt = '';
+        illustration.appendChild(image);
+        const description = document.createElement('p');
+        description.className = 'reward-card-desc';
+        description.textContent = card.desc;
+        cardDashedFrame.replaceChildren(title, illustration, description);
+      } else if (customImages[card.id]) {
         cardDashedFrame.innerHTML = `<img src="${customImages[card.id]}" alt="${card.name}" class="custom-card-img">`;
       } else {
         cardDashedFrame.innerHTML = `
@@ -1863,7 +1880,7 @@
       }
 
       // 若抽中「超級幸運卡」，顯示再抽兩張提示橫幅
-      if (card.id === 'super_lucky') {
+      if (!studentDrawMode && card.id === 'super_lucky') {
         bonusBanner.classList.add('visible');
       } else {
         bonusBanner.classList.remove('visible');
@@ -1940,10 +1957,18 @@
     let wobbleTimer = null;
 
     function startGachaSpin() {
-      if (isSpinning) return;
+      if (isSpinning || (studentDrawMode && (!studentDrawReady || currentCard))) return;
       isSpinning = true;
       spinBtn.disabled = true;
+      if (studentDrawMode) {
+        window.parent.postMessage({ type: 'student-draw-start' }, window.location.origin);
+      } else {
+        animateGachaSpin(drawWeightedCard());
+      }
+    }
 
+    function animateGachaSpin(card) {
+      currentCard = card;
       // 將右側卡片翻回背面準備迎接新卡片
       cardInner.classList.remove('is-flipped');
       bonusBanner.classList.remove('visible');
@@ -1957,9 +1982,6 @@
       void machineStage.offsetWidth; // 觸發重繪
       machineStage.classList.add('machine-shake');
       tumbleDomeBalls(750);
-
-      // 預先依溫和防連抽權重抽出卡片
-      currentCard = drawWeightedCard();
 
       // 0.75 秒後掉出彩色扭蛋（稀有卡為金色、一般卡隨機彩色），等待學生點擊開啟
       dropTimer = setTimeout(() => {
@@ -2004,7 +2026,7 @@
       updateHistoryUI();
 
       isSpinning = false;
-      spinBtn.disabled = false;
+      spinBtn.disabled = studentDrawMode;
     }
 
     function updateHistoryUI() {
@@ -2018,7 +2040,7 @@
       drawHistory.forEach((card, idx) => {
         const chip = document.createElement('button');
         chip.className = `history-chip ${card.tier === 'rare' ? 'rare' : ''}`;
-        chip.innerHTML = `${card.tier === 'rare' ? '⭐' : '🎫'} #${drawHistory.length - idx} ${card.name}`;
+        chip.textContent = `${card.tier === 'rare' ? '⭐' : '🎫'} #${drawHistory.length - idx} ${card.name}`;
         chip.title = '點擊重新檢視這張卡片';
         chip.addEventListener('click', () => {
           if (isSpinning) return;
@@ -2115,7 +2137,47 @@
 
     // 初始化
     initDomeBalls();
-    buildAdminTable();
+    if (studentDrawMode) {
+      adminBtn.hidden = true;
+      adminBtn.style.display = 'none';
+      spinBtn.disabled = true;
+      const historyLabel = document.querySelector('.history-header > span');
+      historyLabel.textContent = '本次抽卡結果';
+      historyList.textContent = '轉動扭蛋後，獎卡會記到這位學生名下。';
+      const reportActivity = () => {
+        if (window.parent !== window) window.parent.postMessage({ type: 'student-draw-activity' }, window.location.origin);
+      };
+      window.addEventListener('pointerdown', reportActivity);
+      window.addEventListener('keydown', reportActivity);
+      window.addEventListener('message', event => {
+        if (event.origin !== window.location.origin || event.source !== window.parent || window.parent === window) return;
+        const { type, card } = event.data || {};
+        if (type === 'student-draw-ready' && !currentCard) {
+          studentDrawReady = true;
+          spinBtn.disabled = false;
+        } else if (type === 'student-draw-retry' && !currentCard) {
+          isSpinning = false;
+          spinBtn.disabled = false;
+          spinBtn.focus();
+        } else if ((type === 'student-draw-result' || type === 'student-draw-restore') && card && !currentCard) {
+          const original = CARDS_DATA.find(item => item.id === card.id);
+          const result = { ...card, tier: original?.tier || 'normal' };
+          if (type === 'student-draw-result') {
+            animateGachaSpin(result);
+          } else {
+            currentCard = result;
+            drawHistory = [result];
+            renderCardToStage(result);
+            cardInner.classList.add('is-flipped');
+            updateHistoryUI();
+            isSpinning = false;
+            spinBtn.disabled = true;
+          }
+        }
+      });
+    } else {
+      buildAdminTable();
+    }
   </script>
 </body>
 </html>

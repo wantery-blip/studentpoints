@@ -4,6 +4,8 @@ dist/
 .env.local
 .firebase/
 work-preview.*.log
+firebase-debug*.log
+firestore-debug.log
 
 # 私人 Firebase Admin 憑證，禁止提交
 *firebase-adminsdk*.json
