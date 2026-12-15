@@ -5581,6 +5581,7 @@ function StudentDrawHistory({ records }: { records: StudentDrawEntry[] }) {
 }
 
 function StudentRewardCollection({ records }: { records: StudentDrawEntry[] }) {
+  const latestCardId = records[0]?.card.id;
   const counts = new Map<string, number>();
   for (const { card } of records) {
     counts.set(card.id, (counts.get(card.id) ?? 0) + 1);
@@ -5589,14 +5590,18 @@ function StudentRewardCollection({ records }: { records: StudentDrawEntry[] }) {
   return <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4 sm:gap-3" aria-label="17 張獎卡圖鑑">
     {CARD_IMAGE_OPTIONS.map(card => {
       const count = counts.get(card.id) ?? 0;
+      const isLatest = card.id === latestCardId;
       return (
-        <li key={card.id} className="relative overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
+        <li key={card.id} className={`relative overflow-hidden rounded-lg border bg-slate-50 ${isLatest
+          ? 'border-yellow-300 ring-2 ring-yellow-300 shadow-[0_0_12px_rgba(250,204,21,0.8)]'
+          : 'border-slate-200'}`}>
           <img
             src={cardImageUrl({ imageFile: card.file })}
-            alt={`${card.name}，${count ? `已抽到 ${count} 次` : '尚未抽到'}`}
+            alt={`${card.name}，${count ? `已抽到 ${count} 次` : '尚未抽到'}${isLatest ? '，最近一次抽到' : ''}`}
             className={`aspect-[4/5] w-full object-contain ${count === 0 ? 'grayscale' : ''}`}
             loading="lazy"
           />
+          {count === 0 && <span aria-hidden="true" className="pointer-events-none absolute inset-0 bg-neutral-700/30" />}
           {count >= 2 && (
             <span aria-hidden="true" className="absolute right-1 top-1 z-10 rounded-full bg-slate-900 px-1.5 py-0.5 text-xs font-bold leading-tight text-white shadow">
               ×{count}
