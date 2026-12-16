@@ -78,7 +78,6 @@ import {
   Info,
   Sprout,
   BookOpen,
-  Sparkles,
   RotateCcw
 } from 'lucide-react';
 
@@ -4803,36 +4802,33 @@ function StudentGrowthCodex({ performanceTotal, growthThresholds, onBack }) {
   return (
     <div className="forest-student-guide forest-codex-page min-h-screen p-4 sm:p-6 text-slate-800">
       <div className="max-w-5xl mx-auto">
-        <header className="relative overflow-hidden rounded-2xl bg-white border border-emerald-100 shadow-sm p-6 sm:p-8 text-center">
-          <button type="button" onClick={onBack} className="absolute top-4 left-4 inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-sm font-bold text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition" title="返回學生查分">
+        <header className="grid items-center gap-3 rounded-2xl border p-4 lg:grid-cols-[auto_auto_minmax(0,1fr)] lg:gap-4 lg:px-5">
+          <button type="button" onClick={onBack} className="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1.5 text-sm font-bold text-emerald-950 transition hover:bg-emerald-100" title="返回學生查分">
             <ArrowLeft className="w-4 h-4" /> 返回查分
           </button>
-          <div className="mx-auto mt-5 sm:mt-2 mb-3 flex h-14 w-14 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 shadow-sm">
-            <BookOpen className="w-7 h-7" />
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-black text-slate-800 tracking-wide">奇幻森林成長圖鑑</h1>
-          <p className="mt-1.5 text-sm text-slate-600">
-            累積表現達到門檻，就會點亮你的成長階段。
-          </p>
-
-          <div className="mx-auto mt-5 max-w-xl rounded-xl border border-emerald-200/80 bg-emerald-50/60 p-3.5 text-left">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm font-bold text-emerald-900">
-              <span className="inline-flex items-center gap-1.5">
-                <Sparkles className="w-4 h-4 text-amber-600" />
-                個人探索進度：{unlockedStageCount} / {stageEntries.length} 階
-              </span>
-              <span className="text-emerald-700">
-                {nextLockedEntry
-                  ? `距下一階（${formatPoints(nextLockedEntry.minPoints)} 分）還差 ${formatPoints(remainingToNext)} 分`
-                  : '你已解鎖全部 18 階傳說森林！'}
-              </span>
+          <div className="flex min-w-0 items-center justify-center gap-3">
+            <div className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-emerald-100 text-emerald-800 sm:h-12 sm:w-12">
+              <BookOpen className="h-6 w-6" aria-hidden="true" />
             </div>
-            <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-emerald-200/70">
+            <div className="min-w-0 text-center">
+              <h1 className="text-xl font-black tracking-wide text-emerald-950 sm:text-3xl">奇幻森林成長圖鑑</h1>
+              <p className="mt-1 text-xs leading-5 text-slate-600 sm:text-sm">累積表現達到門檻，就會點亮你的成長階段。</p>
+            </div>
+          </div>
+          <div className="flex min-w-0 flex-wrap items-center justify-center gap-x-3 gap-y-2 rounded-xl border border-emerald-200 bg-[#e5eee2] px-3 py-3 text-sm font-semibold text-emerald-950 sm:text-base lg:flex-nowrap">
+            <span className="shrink-0 whitespace-nowrap font-bold tabular-nums">{unlockedStageCount} / {stageEntries.length} 階</span>
+            <div role="progressbar" aria-label="個人探索進度" aria-valuemin={0} aria-valuemax={stageEntries.length}
+              aria-valuenow={unlockedStageCount} className="h-2.5 min-w-[3rem] flex-1 overflow-hidden rounded-full bg-white/90">
               <div
-                className="h-full rounded-full bg-gradient-to-r from-emerald-500 via-lime-500 to-amber-500 transition-all duration-500"
+                className="h-full rounded-full bg-[#809d6f] transition-all duration-500"
                 style={{ width: `${Math.round((unlockedStageCount / stageEntries.length) * 100)}%` }}
               />
             </div>
+            <span className="basis-full text-center sm:basis-auto lg:shrink-0 lg:whitespace-nowrap">
+              {nextLockedEntry
+                ? `下一階 ${formatPoints(nextLockedEntry.minPoints)} 分，還差 ${formatPoints(remainingToNext)} 分`
+                : '已解鎖全部 18 階！'}
+            </span>
           </div>
         </header>
 
@@ -4993,11 +4989,17 @@ function StudentRewardGuide({ cards: configuredCards, onBack }) {
   return (
     <div className="forest-student-guide min-h-screen p-4 sm:p-6 text-slate-800">
       <div className="max-w-5xl mx-auto">
-        <header className="relative overflow-hidden rounded-2xl bg-white border border-emerald-100 shadow-sm p-6 sm:p-8 text-center">
-          <button type="button" onClick={onBack} className="absolute top-4 left-4 inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-sm font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition" title="返回學生查分"><ArrowLeft className="w-4 h-4" /> 返回查分</button>
-          <div className="mx-auto mt-4 mb-3 flex h-14 w-14 items-center justify-center rounded-full bg-amber-100 text-3xl shadow-sm">🎁</div>
-          <h1 className="text-2xl sm:text-3xl font-black text-slate-800">班級獎勵卡說明</h1>
-          <p className="mt-2 text-sm text-slate-500">查看本班提供的獎勵卡。</p>
+        <header className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-2 rounded-2xl border p-3 sm:grid-cols-[1fr_auto_1fr] sm:gap-4 sm:px-5">
+          <button type="button" onClick={onBack} className="inline-flex w-fit items-center gap-1 whitespace-nowrap rounded-lg px-1 py-1.5 text-xs font-bold text-emerald-950 transition hover:bg-emerald-100 sm:px-2 sm:text-sm" title="返回學生查分">
+            <ArrowLeft className="h-4 w-4 shrink-0" /> 返回查分
+          </button>
+          <div className="flex min-w-0 items-center justify-center gap-2 sm:gap-3">
+            <div className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-amber-100 text-lg sm:h-12 sm:w-12 sm:text-2xl" aria-hidden="true">🎁</div>
+            <div className="min-w-0 text-center">
+              <h1 className="text-lg font-black leading-tight text-emerald-950 sm:text-3xl">班級獎勵卡說明</h1>
+              <p className="mt-1 text-xs leading-5 text-slate-600 sm:text-sm">查看本班提供的獎勵卡。</p>
+            </div>
+          </div>
         </header>
 
         {cards.length === 0 && <p className="mt-6 text-center text-slate-600">目前沒有開放的獎勵卡。</p>}
