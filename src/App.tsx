@@ -3953,7 +3953,7 @@ function ManagePresetsModal({ onClose = () => {}, presets, teacherId, embedded =
           </form>
         </div>
 
-        <div className={embedded ? 'grid grid-cols-2 gap-2' : 'overflow-y-auto p-4 space-y-2 flex-1'}>
+        <div className={embedded ? 'grid grid-cols-3 gap-2' : 'overflow-y-auto p-4 space-y-2 flex-1'}>
           {presets.filter(preset => !preset.presetKey).length === 0 ? (
             <div className="col-span-full text-center text-slate-500 py-8 text-sm flex flex-col items-center">
               <p className="mb-1 font-medium">尚未設定任何自訂項目</p>
@@ -4496,16 +4496,10 @@ function SettingsModal({ onClose, classId, teacherUid, currentEmail, currentBack
                 <h4 className="flex items-center gap-2 text-sm font-bold text-slate-800"><Sprout className="h-4 w-4 text-lime-700" /> 學生卡成長分數區間</h4>
                 <p className="mt-1 text-xs text-slate-600">「每階增加分數」（預設 30、40、50、60），自動推算 18 階門檻，並同步到學生查分與成長圖鑑。</p>
                 <div className="forest-growth-step-grid mt-3 grid grid-cols-2 gap-2">
-                  {[
-                    ['第 1 區段（1–4 階）', '每階分（共 4 階）', 0],
-                    ['第 2 區段（5–8 階）', '每階分（共 4 階）', 1],
-                    ['第 3 區段（9–12 階）', '每階分（共 4 階）', 2],
-                    ['第 4 區段（13–17 階）', '每階分（共 5 階）', 3],
-                  ].map(([label, hint, index]) => (
-                    <label key={String(label)} className="text-xs font-medium text-slate-600">
+                  {['一（1-4階）', '二（5-8階）', '三（9-12階）', '四（13-17階）'].map((label, index) => (
+                    <label key={label} className="text-xs font-medium text-slate-600">
                       <span className="block font-bold text-slate-700">{label}</span>
-                      <span className="block text-[11px] text-slate-500">{hint}</span>
-                      <input type="number" min="1" max="5000" step="1" value={growthStageSteps[Number(index)] ?? ''} onChange={(event) => setGrowthStageSteps(current => current.map((value, itemIndex) => itemIndex === Number(index) ? event.target.value : value))} className="mt-1 w-full rounded border border-lime-200 bg-white/85 px-2 py-1.5 text-sm font-bold text-slate-800" />
+                      <input type="number" min="1" max="5000" step="1" value={growthStageSteps[index] ?? ''} onChange={(event) => setGrowthStageSteps(current => current.map((value, itemIndex) => itemIndex === index ? event.target.value : value))} className="mt-1 w-full rounded border border-lime-200 bg-white/85 px-2 py-1.5 text-sm font-bold text-slate-800" />
                     </label>
                   ))}
                 </div>
