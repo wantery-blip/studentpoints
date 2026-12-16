@@ -3924,7 +3924,7 @@ function ManagePresetsModal({ onClose = () => {}, presets, teacherId, embedded =
               value={label}
               onChange={e => setLabel(e.target.value)}
               placeholder="項目名稱 (如: 幫忙跑腿)" 
-              className="flex-1 px-3 py-2 border rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 outline-none"
+              className="min-w-0 flex-1 px-3 py-2 border rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 outline-none"
               required
             />
             <input 
@@ -3953,31 +3953,31 @@ function ManagePresetsModal({ onClose = () => {}, presets, teacherId, embedded =
           </form>
         </div>
 
-        <div className={embedded ? 'space-y-2' : 'overflow-y-auto p-4 space-y-2 flex-1'}>
+        <div className={embedded ? 'grid grid-cols-2 gap-2' : 'overflow-y-auto p-4 space-y-2 flex-1'}>
           {presets.filter(preset => !preset.presetKey).length === 0 ? (
-            <div className="text-center text-slate-500 py-8 text-sm flex flex-col items-center">
+            <div className="col-span-full text-center text-slate-500 py-8 text-sm flex flex-col items-center">
               <p className="mb-1 font-medium">尚未設定任何自訂項目</p>
               <p className="text-xs text-slate-400">新增後，所有班級皆可共用這些快速按鈕</p>
             </div>
           ) : (
             presets.filter(preset => !preset.presetKey).map(p => (
-              <div key={p.id} className="flex justify-between items-center bg-white p-3 rounded-lg border shadow-sm">
-                <div className="flex items-center gap-2">
-                  <span className={`font-bold w-14 text-center ${p.isRedemption ? 'text-amber-700' : p.value > 0 ? 'text-blue-600' : 'text-red-600'}`}>
-                    {p.isRedemption ? `兌 −${Math.abs(p.value)}` : p.value > 0 ? `+${p.value}` : p.value}
-                  </span>
-                  <span className="text-slate-700 font-medium">{p.label}{p.isRedemption && <span className="ml-1 text-xs text-amber-700">{isDrawPreset(p) ? '兌點抽卡' : '兌獎'}</span>}</span>
-                </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  {p.isRedemption && Number.isSafeInteger(p.value) && p.value < 0 && (
-                    <button type="button" onClick={() => changeDrawPreset(p)} className="rounded border border-amber-200 px-2 py-1 text-xs text-amber-800 hover:bg-amber-50">
-                      {p.drawCard ? '改為一般兌獎' : '設為兌點抽卡'}
-                    </button>
-                  )}
-                  <button onClick={() => handleDelete(p.id, p.label)} className="text-slate-400 hover:text-red-500 p-1" aria-label={`刪除 ${p.label}`}>
+              <div key={p.id} className="flex min-w-0 flex-col justify-center gap-1.5 bg-white p-2 sm:p-3 rounded-lg border shadow-sm">
+                <div className="flex items-start gap-x-2">
+                  <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
+                    <span className={`min-w-0 break-words font-bold ${p.isRedemption ? 'text-amber-700' : p.value > 0 ? 'text-blue-600' : 'text-red-600'}`}>
+                      {p.isRedemption ? `兌 −${Math.abs(p.value)}` : p.value > 0 ? `+${p.value}` : p.value}
+                    </span>
+                    <span className="min-w-0 break-words text-slate-700 font-medium">{p.label}{p.isRedemption && <span className="ml-1 text-xs text-amber-700">{isDrawPreset(p) ? '兌點抽卡' : '兌獎'}</span>}</span>
+                  </div>
+                  <button onClick={() => handleDelete(p.id, p.label)} className="shrink-0 text-slate-400 hover:text-red-500 p-1" aria-label={`刪除 ${p.label}`}>
                     <Trash2 className="w-4 h-4" />
                   </button>
                 </div>
+                {p.isRedemption && Number.isSafeInteger(p.value) && p.value < 0 && (
+                  <button type="button" onClick={() => changeDrawPreset(p)} className="self-start rounded border border-amber-200 px-2 py-1 text-xs text-amber-800 hover:bg-amber-50">
+                    {p.drawCard ? '改為一般兌獎' : '設為兌點抽卡'}
+                  </button>
+                )}
               </div>
             ))
           )}
@@ -4358,8 +4358,8 @@ function SettingsModal({ onClose, classId, teacherUid, currentEmail, currentBack
 
   return (
     <div className="forest-modal-overlay fixed inset-0 flex items-center justify-center p-4 z-[110] backdrop-blur-sm">
-      <div className="forest-modal forest-settings-modal bg-white rounded-xl shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-hidden animate-fade-in-up flex flex-col">
-        <div className="forest-settings-titlebar bg-slate-800 p-4 flex justify-between items-center">
+      <div className="forest-modal forest-settings-modal bg-white rounded-xl shadow-2xl w-full overflow-hidden animate-fade-in-up flex flex-col">
+        <div className="forest-settings-titlebar bg-slate-800 p-4 flex justify-between items-center shrink-0">
           <h3 className="text-white font-bold flex items-center gap-2">
             <Settings className="w-5 h-5" /> 系統設定
           </h3>
@@ -4367,7 +4367,7 @@ function SettingsModal({ onClose, classId, teacherUid, currentEmail, currentBack
         </div>
         
         {/* 設定分頁標籤 */}
-        <div className="forest-settings-tabs flex border-b border-slate-200 overflow-x-auto no-scrollbar">
+        <div className="forest-settings-tabs grid grid-cols-4 shrink-0 border-b border-slate-200">
           <button onClick={() => setActiveTab('general')} className={`flex-shrink-0 px-4 py-3 text-sm font-medium transition ${activeTab === 'general' ? 'text-indigo-600 border-b-2 border-indigo-600 bg-slate-50' : 'text-slate-500 hover:text-slate-700'}`}>一般</button>
           <button onClick={() => setActiveTab('classes')} className={`flex-shrink-0 px-4 py-3 text-sm font-medium transition ${activeTab === 'classes' ? 'text-indigo-600 border-b-2 border-indigo-600 bg-slate-50' : 'text-slate-500 hover:text-slate-700'}`}>班級管理</button>
           <button onClick={() => setActiveTab('rewards')} className={`flex-shrink-0 px-4 py-3 text-sm font-medium transition ${activeTab === 'rewards' ? 'text-indigo-600 border-b-2 border-indigo-600 bg-slate-50' : 'text-slate-500 hover:text-slate-700'}`}>獎勵設定</button>
@@ -4378,7 +4378,7 @@ function SettingsModal({ onClose, classId, teacherUid, currentEmail, currentBack
           {isPrimaryAdmin && <button onClick={() => setActiveTab('teacherRequests')} className={`flex-shrink-0 px-4 py-3 text-sm font-medium transition ${activeTab === 'teacherRequests' ? 'text-indigo-600 border-b-2 border-indigo-600 bg-slate-50' : 'text-slate-500 hover:text-slate-700'}`}>教師審核{teacherRequests.length ? ` (${teacherRequests.length})` : ''}</button>}
         </div>
 
-        <div className="forest-settings-content p-6 overflow-y-auto">
+        <div className="forest-settings-content min-h-0 flex-1 p-3 sm:p-6 overflow-y-auto">
           {/* 1. 一般設定 */}
           {activeTab === 'general' && (
             <form onSubmit={handleUpdateGeneral} className="space-y-5">
@@ -4416,7 +4416,7 @@ function SettingsModal({ onClose, classId, teacherUid, currentEmail, currentBack
 
           {/* 2. 班級管理（班級名稱、學生查詢代碼、小組換算與個人總分） */}
           {activeTab === 'classes' && (
-            <div className="space-y-4 max-h-[320px] overflow-y-auto">
+            <div className="space-y-4">
               {classes.length === 0 ? (
                 <p className="text-slate-500 text-sm text-center py-4">尚未建立班級</p>
               ) : (
@@ -4478,8 +4478,8 @@ function SettingsModal({ onClose, classId, teacherUid, currentEmail, currentBack
             <div className="space-y-4">
               <section className="rounded-lg border border-lime-200 bg-lime-50/60 p-3">
                 <h4 className="flex items-center gap-2 text-sm font-bold text-slate-800"><Sprout className="h-4 w-4 text-lime-700" /> 學生卡成長分數區間</h4>
-                <p className="mt-1 text-xs text-slate-600">正在設定：{selectedClassName || '未選擇班級'}。直接設定四大區段「每階增加分數」（預設 30、40、50、60），系統會自動依各區段階數推算 18 階門檻，並即時同步到學生查分與成長圖鑑。</p>
-                <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <p className="mt-1 text-xs text-slate-600">「每階增加分數」（預設 30、40、50、60），自動推算 18 階門檻，並同步到學生查分與成長圖鑑。</p>
+                <div className="forest-growth-step-grid mt-3 grid grid-cols-2 gap-2">
                   {[
                     ['第 1 區段（1–4 階）', '每階分（共 4 階）', 0],
                     ['第 2 區段（5–8 階）', '每階分（共 4 階）', 1],
@@ -4565,7 +4565,7 @@ function SettingsModal({ onClose, classId, teacherUid, currentEmail, currentBack
 
           {/* 4. 抽獎卡：每個班級獨立設定，學生說明頁以相同資料顯示。 */}
           {activeTab === 'drawCards' && (
-            <div className="space-y-4 max-h-[420px] overflow-y-auto pr-1">
+            <div className="space-y-4">
               <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
                 <p className="font-bold">設定抽獎卡與出現機率</p>
                 <p className="mt-1 leading-relaxed">正在設定：{selectedClassName || '未選擇班級'}。權重越大，抽中的機率越高；設為 0 或取消啟用即不會出現。圖片採 GitHub 專案內建檔案，學生獎勵卡說明頁會讀取同一份設定。</p>
@@ -4605,7 +4605,7 @@ function SettingsModal({ onClose, classId, teacherUid, currentEmail, currentBack
 
           {/* 5. 名單管理：目前選取班級的學生可改姓名、座號、性別或刪除。 */}
           {activeTab === 'roster' && (
-            <div className="space-y-3 max-h-[360px] overflow-y-auto">
+            <div className="space-y-3">
               <p className="text-xs text-slate-500">目前班級：<span className="font-bold text-slate-700">{selectedClassName || '未選擇'}</span>。可在此修改姓名、座號、性別，或刪除學生資料。</p>
               {students.length === 0 ? <p className="py-8 text-center text-sm text-slate-400">目前班級尚無學生名單</p> : students.map(student => (
                 <div key={student.id} className="rounded-lg border border-slate-200 bg-slate-50 p-3">
@@ -4627,7 +4627,7 @@ function SettingsModal({ onClose, classId, teacherUid, currentEmail, currentBack
           )}
 
           {isPrimaryAdmin && activeTab === 'teacherRequests' && (
-            <div className="space-y-3 max-h-[360px] overflow-y-auto">
+            <div className="space-y-3">
               <p className="text-xs text-slate-500">核對姓名、學校／單位與電子郵件後，再決定是否開通教師權限。</p>
               {teacherRequests.length === 0 ? <p className="text-sm text-center py-8 text-slate-400">目前沒有待審核的教師申請</p>
                 : teacherRequests.map(requestItem => <div key={requestItem.id} className="border rounded-lg p-3 bg-amber-50/50">

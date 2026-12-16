@@ -622,7 +622,7 @@ body {
 }
 
 .forest-settings-modal {
-  max-width: 38rem !important;
+  max-width: 46rem;
   border: 1px solid var(--forest-line);
   border-radius: 18px !important;
   background: #fffef9 !important;
@@ -631,7 +631,19 @@ body {
   background: linear-gradient(105deg, var(--forest-moss-deep), var(--forest-moss)) !important;
 }
 .forest-settings-tabs { gap: .3rem; padding: .55rem .65rem; background: #f5f7f1; }
-.forest-settings-tabs button { border: 1px solid transparent !important; border-radius: 9px; padding: .48rem .7rem !important; white-space: nowrap; }
+.forest-settings-tabs button {
+  min-width: 0;
+  min-height: 2.5rem;
+  border: 1px solid transparent !important;
+  border-radius: 9px;
+  padding: .35rem .25rem !important;
+  overflow-wrap: anywhere;
+}
+@media (min-width: 44rem) {
+  .forest-settings-tabs { display: flex; flex-wrap: wrap; }
+  .forest-settings-tabs button { padding-inline: .7rem !important; }
+  .forest-growth-step-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
 .forest-settings-tabs button[class*="text-indigo-600"] {
   border-color: #cadbc2 !important;
   background: #fffef9 !important;
