@@ -11,6 +11,10 @@ export function firebaseStore(db, namespace) {
       const thresholds = room?.growthThresholds;
       return { growthThresholds: Array.isArray(thresholds) ? thresholds.filter(Number.isSafeInteger).slice(0, 4) : [] };
     },
+    async showRewardGuide(classId) {
+      const settings = (await data.collection('reward_cards').doc(classId).get()).data();
+      return settings?.showRewardGuide !== false;
+    },
     async rewardGuide(classId) {
       const settings = (await data.collection('reward_cards').doc(classId).get()).data();
       if (!Array.isArray(settings?.cards) || !settings.cards.length) return { cards: null };

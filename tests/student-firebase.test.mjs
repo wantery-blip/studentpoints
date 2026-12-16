@@ -44,12 +44,15 @@ test('Firestore-backed lookup isolates standings, history and draw records', {
   const { token, standing } = await lookup.login(login);
   assert.deepEqual(standing, {
     name: '甲', studentNumber: '1', availablePoints: 25, performanceTotal: 25, rank: 2,
-    topFive: [{ rank: 1, points: 30 }, { rank: 2, points: 25 }], growthThresholds: []
+    topFive: [{ rank: 1, points: 30 }, { rank: 2, points: 25 }], growthThresholds: [], showRewardGuide: true
   });
   const session = await lookup.authenticatedStudent(token);
   assert.deepEqual(await store.rewardGuide(session.classId), {
     cards: [{ name: '點歌 DJ 卡', desc: '選歌', imageKey: 'dj_song', imageFile: '' }]
   });
+  await store.data.collection('reward_cards').doc('room').update({ showRewardGuide: false });
+  assert.equal((await lookup.standing(token)).showRewardGuide, false);
+  assert.equal((await store.rewardGuide(session.classId)).cards.length, 1);
   const records = await store.records(session);
   assert.deepEqual(records.points.map(row => [row.id, row.change, row.time]), [['history-one', 2, 1000]]);
   assert.deepEqual(records.draws.map(row => [row.id, row.card.id, row.time]), [['draw-one', 'dj_song', 1000]]);

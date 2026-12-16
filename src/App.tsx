@@ -4016,6 +4016,8 @@ function SettingsModal({ onClose, classId, teacherUid, currentEmail, currentBack
   const [savingStudent, setSavingStudent] = useState(false);
   const [drawCards, setDrawCards] = useState(() => withCardImages(DRAW_CARD_DEFAULTS));
   const [drawCardsLoading, setDrawCardsLoading] = useState(true);
+  const [drawCardsLoadFailed, setDrawCardsLoadFailed] = useState(false);
+  const [showRewardGuide, setShowRewardGuide] = useState(true);
   const [githubCardImages, setGithubCardImages] = useState(CARD_IMAGE_OPTIONS);
   const [githubImageFile, setGithubImageFile] = useState('');
   const [githubImageName, setGithubImageName] = useState('');
@@ -4047,14 +4049,26 @@ function SettingsModal({ onClose, classId, teacherUid, currentEmail, currentBack
   }, [isPrimaryAdmin, notify]);
 
   useEffect(() => {
-    if (!selectedClassId) { setDrawCards(withCardImages(DRAW_CARD_DEFAULTS)); setDrawCardsLoading(false); return; }
+    setDrawCardsLoadFailed(false);
+    if (!selectedClassId) {
+      setDrawCards(withCardImages(DRAW_CARD_DEFAULTS));
+      setShowRewardGuide(true);
+      setDrawCardsLoading(false);
+      return;
+    }
     setDrawCardsLoading(true);
     const rewardCardRef = doc(db, 'artifacts', appId, 'public', 'data', 'reward_cards', selectedClassId);
     return onSnapshot(rewardCardRef, snapshot => {
-      const savedCards = snapshot.data()?.cards;
+      const settings = snapshot.data();
+      const savedCards = settings?.cards;
+      setShowRewardGuide(settings?.showRewardGuide !== false);
       setDrawCards(Array.isArray(savedCards) && savedCards.length ? withCardImages(savedCards) : withCardImages(DRAW_CARD_DEFAULTS));
       setDrawCardsLoading(false);
-    }, error => { console.error('讀取抽獎卡設定失敗', error); setDrawCardsLoading(false); });
+    }, error => {
+      console.error('讀取抽獎卡設定失敗', error);
+      setDrawCardsLoadFailed(true);
+      setDrawCardsLoading(false);
+    });
   }, [selectedClassId]);
 
   useEffect(() => {
@@ -4306,7 +4320,9 @@ function SettingsModal({ onClose, classId, teacherUid, currentEmail, currentBack
     }
     if (!selectedClassId) { notify('請先在主畫面選擇要設定的班級。', 'error'); return; }
     try {
-      await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'reward_cards', selectedClassId), { classId: selectedClassId, cards: withCardImages(drawCards), updatedAt: serverTimestamp() });
+      await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'reward_cards', selectedClassId), {
+        classId: selectedClassId, cards: withCardImages(drawCards), showRewardGuide, updatedAt: serverTimestamp()
+      }, { merge: true });
       // 抽獎卡獨立頁維持同瀏覽器快速讀取；學生說明頁則使用上方 Firestore 班級設定。
       writeLocal(drawCardStorageKey(drawCardTeacherId), JSON.stringify(withCardImages(drawCards)));
       notify('抽獎卡設定已儲存；學生說明頁與抽獎卡會同步更新。');
@@ -4570,6 +4586,10 @@ function SettingsModal({ onClose, classId, teacherUid, currentEmail, currentBack
                 <p className="font-bold">設定抽獎卡與出現機率</p>
                 <p className="mt-1 leading-relaxed">正在設定：{selectedClassName || '未選擇班級'}。權重越大，抽中的機率越高；設為 0 或取消啟用即不會出現。圖片採 GitHub 專案內建檔案，學生獎勵卡說明頁會讀取同一份設定。</p>
               </div>
+              <label className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50/60 p-3 text-sm font-bold text-emerald-950">
+                <input type="checkbox" checked={showRewardGuide} disabled={!selectedClassId || drawCardsLoading || drawCardsLoadFailed} onChange={event => setShowRewardGuide(event.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-emerald-700" />
+                學生查詢頁顯示「獎卡說明」
+              </label>
               {isPrimaryAdmin && <div className="rounded-lg border border-emerald-200 bg-emerald-50/60 p-3 text-xs text-emerald-950 space-y-2">
                 <p className="font-bold">GitHub 自訂獎卡圖片清單（主要管理者）</p>
                 <p>先在 GitHub 的 <code>public/reward-cards/</code> 上傳圖片，再把完整檔名加入此處，例如 <code>reading_reward.jpg</code>。</p>
@@ -4578,6 +4598,7 @@ function SettingsModal({ onClose, classId, teacherUid, currentEmail, currentBack
                 <button type="button" onClick={saveGithubCardImages} disabled={savingGithubImages} className="rounded bg-emerald-700 px-3 py-1.5 font-bold text-white disabled:opacity-50">{savingGithubImages ? '儲存中…' : '儲存圖片清單'}</button>
               </div>}
               {drawCardsLoading && <p className="text-center text-xs text-slate-400 py-3">讀取獎卡設定中…</p>}
+              {drawCardsLoadFailed && <p role="alert" className="text-sm text-red-700">無法讀取抽獎卡設定，請重新開啟系統設定。</p>}
               <p className="text-xs text-slate-500">目前啟用的總權重：<span className="font-bold text-indigo-700">{drawCards.filter(card => card.enabled !== false).reduce((sum, card) => sum + (Number(card.weight) || 0), 0)}</span></p>
               {drawCards.map((card, index) => (
                 <div key={card.id} className={`rounded-lg border p-3 space-y-2 ${card.enabled === false ? 'border-slate-200 bg-slate-50 opacity-70' : 'border-indigo-100 bg-indigo-50/30'}`}>
@@ -4599,7 +4620,7 @@ function SettingsModal({ onClose, classId, teacherUid, currentEmail, currentBack
                 <button type="button" onClick={addDrawCard} className="border border-indigo-300 text-indigo-700 bg-white font-bold py-2 rounded-lg text-sm hover:bg-indigo-50">＋ 新增獎卡</button>
                 <button type="button" onClick={() => setDrawCards(withCardImages(DRAW_CARD_DEFAULTS))} className="border border-slate-300 text-slate-600 bg-white font-bold py-2 rounded-lg text-sm hover:bg-slate-50">還原預設</button>
               </div>
-              <button type="button" onClick={saveDrawCards} className="w-full bg-amber-500 text-amber-950 font-bold py-2.5 rounded-lg hover:bg-amber-400 transition shadow-sm text-sm">儲存抽獎卡設定</button>
+              <button type="button" onClick={saveDrawCards} disabled={!selectedClassId || drawCardsLoading || drawCardsLoadFailed} className="w-full bg-amber-500 text-amber-950 font-bold py-2.5 rounded-lg hover:bg-amber-400 transition shadow-sm text-sm disabled:opacity-50">儲存抽獎卡設定</button>
             </div>
           )}
 

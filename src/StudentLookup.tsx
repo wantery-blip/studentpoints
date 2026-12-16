@@ -19,6 +19,7 @@ export async function requestStudentApi(action: string, body: object = {}, token
 type Standing = {
   name: string; studentNumber: string; rank: number; availablePoints: number; performanceTotal: number;
   growthThresholds?: number[];
+  showRewardGuide?: boolean;
   topFive?: { rank: number; points: number }[];
 };
 type RewardCard = { name: string; desc: string; imageKey: string; imageFile: string };
@@ -176,9 +177,9 @@ export function StudentLookup({ onBack, growthFor, renderGrowth, renderRewards, 
           </div>
           <img className="mx-auto h-40 w-full object-contain sm:h-56" src={growth.image} alt={growth.name} />
         </section>
-        <div className="grid gap-2 sm:grid-cols-3">
+        <div className={`grid gap-2 ${standing.showRewardGuide === false ? 'sm:grid-cols-2' : 'sm:grid-cols-3'}`}>
           {renderRecords?.(access.token, standing)}
-          {([['growth', '成長圖鑑'], ['rewards', '獎卡說明']] as const).map(([page, label]) =>
+          {([['growth', '成長圖鑑'], ['rewards', '獎卡說明']] as const).filter(([page]) => page === 'growth' || standing.showRewardGuide !== false).map(([page, label]) =>
             <button key={page} type="button" onClick={() => openGuide(page)} aria-label={`${label}（在新分頁開啟）`}
               className="flex items-center justify-center gap-2 rounded-xl border border-emerald-900 bg-white px-4 py-2.5 font-bold hover:bg-emerald-50">
               {label}<ExternalLink className="h-4 w-4" aria-hidden="true" />

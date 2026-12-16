@@ -17,6 +17,7 @@ test('HTTP issue, login and change invalidate the old code and session', async t
     async credential() { return credential; },
     async standings() { return [{ studentId: 'one', rank: 1, name: '甲', performanceTotal: 25 }]; },
     async growthSettings() { return { growthThresholds: [] }; },
+    async showRewardGuide() { return true; },
     async rewardGuide(classId) { return { cards: [{ name: classId }] }; },
     async records({ classId, studentId }) { return { classId, studentId, points: [], draws: [] }; }
   };
