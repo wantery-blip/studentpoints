@@ -104,7 +104,9 @@ export function createStudentLookup({ store, sessions }) {
     const row = standings.find(student => student.studentId === session.studentId);
     if (!row) throw invalidLogin();
     const { name, studentNumber, availablePoints, performanceTotal, rank } = row;
-    return { name, studentNumber, availablePoints, performanceTotal, rank };
+    const topFive = standings.slice(0, 5).map(({ rank, performanceTotal }) => ({ rank, points: performanceTotal }));
+    const { growthThresholds } = await store.growthSettings(session.classId);
+    return { name, studentNumber, availablePoints, performanceTotal, rank, topFive, growthThresholds };
   }
 
   return {

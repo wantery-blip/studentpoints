@@ -20,6 +20,10 @@ test('Firestore-backed lookup isolates standings, history and draw records', {
     create(['teachers', 'teacher'], { teacherId: 'owner' }),
     create(['classes', 'room'], { teacherId: 'owner', classCode: 'ROOM' }),
     create(['class_codes', 'ROOM'], { classId: 'room' }),
+    create(['reward_cards', 'room'], { cards: [
+      { id: 'dj_song', name: '點歌 DJ 卡', desc: '選歌', weight: 7 },
+      { id: 'hidden', name: '停用卡', enabled: false }
+    ] }),
     create(['student_points', 'one'], { classId: 'room', studentNumber: '1', name: '甲', points: 25 }),
     create(['student_points', 'two'], { classId: 'room', studentNumber: '2', name: '乙', points: 30 }),
     create(['point_history', 'history-one'], { classId: 'room', studentId: 'one', change: 2, createdAt: timestamp }),
@@ -38,8 +42,14 @@ test('Firestore-backed lookup isolates standings, history and draw records', {
   const lookup = createStudentLookup({ store, sessions: studentSessions('s'.repeat(32)) });
   const login = { classCode: 'ROOM', seat: '1', code };
   const { token, standing } = await lookup.login(login);
-  assert.deepEqual(standing, { name: '甲', studentNumber: '1', availablePoints: 25, performanceTotal: 25, rank: 2 });
+  assert.deepEqual(standing, {
+    name: '甲', studentNumber: '1', availablePoints: 25, performanceTotal: 25, rank: 2,
+    topFive: [{ rank: 1, points: 30 }, { rank: 2, points: 25 }], growthThresholds: []
+  });
   const session = await lookup.authenticatedStudent(token);
+  assert.deepEqual(await store.rewardGuide(session.classId), {
+    cards: [{ name: '點歌 DJ 卡', desc: '選歌', imageKey: 'dj_song', imageFile: '' }]
+  });
   const records = await store.records(session);
   assert.deepEqual(records.points.map(row => [row.id, row.change, row.time]), [['history-one', 2, 1000]]);
   assert.deepEqual(records.draws.map(row => [row.id, row.card.id, row.time]), [['draw-one', 'dj_song', 1000]]);

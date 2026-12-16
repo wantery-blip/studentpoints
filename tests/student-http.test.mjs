@@ -15,7 +15,9 @@ test('HTTP issue, login and change invalidate the old code and session', async t
     async limitLogin() {},
     async findStudent(classCode, seat) { return classCode === 'ROOM' && seat === '1' ? { classId: 'room', id: 'one' } : null; },
     async credential() { return credential; },
-    async standings() { return [{ studentId: 'one', rank: 1, name: '甲' }]; },
+    async standings() { return [{ studentId: 'one', rank: 1, name: '甲', performanceTotal: 25 }]; },
+    async growthSettings() { return { growthThresholds: [] }; },
+    async rewardGuide(classId) { return { cards: [{ name: classId }] }; },
     async records({ classId, studentId }) { return { classId, studentId, points: [], draws: [] }; }
   };
   const lookup = createStudentLookup({ store, sessions: studentSessions('s'.repeat(32)) });
@@ -37,6 +39,8 @@ test('HTTP issue, login and change invalidate the old code and session', async t
   const { code } = await (await call('issue', target, 'teacher-token')).json();
   const login = { classCode: 'ROOM', seat: '1', code };
   const { token } = await (await call('login', login)).json();
+  assert.equal((await call('rewards', target)).status, 401);
+  assert.deepEqual(await (await call('rewards', { classId: 'other' }, token)).json(), { cards: [{ name: 'room' }] });
   assert.equal((await call('records', target)).status, 401);
   assert.deepEqual(await (await call('records', { classId: 'other', studentId: 'two' }, token)).json(),
     { classId: 'room', studentId: 'one', points: [], draws: [] });
@@ -44,6 +48,7 @@ test('HTTP issue, login and change invalidate the old code and session', async t
   assert.equal((await call('change', { currentCode: code, newCode }, token)).status, 200);
   assert.equal((await call('standing', {}, token)).status, 401);
   assert.equal((await call('records', {}, token)).status, 401);
+  assert.equal((await call('rewards', {}, token)).status, 401);
   assert.equal((await call('login', login)).status, 401);
   assert.equal((await call('login', { ...login, code: newCode })).status, 200);
 });

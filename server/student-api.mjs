@@ -7,6 +7,7 @@ export function studentApi({ store, lookup, verifyTeacherToken }) {
     login: (body) => lookup.login(body),
     standing: (_body, token) => lookup.standing(token),
     records: async (_body, token) => store.records(await lookup.authenticatedStudent(token)),
+    rewards: async (_body, token) => store.rewardGuide((await lookup.authenticatedStudent(token)).classId),
     async bulk({ classId, students, mode }, token) {
       if (typeof classId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(classId) ||
         !['generate', 'reset'].includes(mode) || !Array.isArray(students) || !students.length || students.length > 100) throw invalidInput();

@@ -24,11 +24,15 @@ test('student login returns only that student, including rank and group contribu
     async limitLogin() { attempts++; },
     async findStudent(classCode, number) { return classCode === 'ROOM-A' && students.find(s => s.studentNumber === number); },
     async credential(id) { return id === 'one' ? credential : undefined; },
-    async standings() { return classStandings({ groupPointDivisor: 2 }, students, [{ groupId: 1, points: 10 }]); }
+    async standings() { return classStandings({ groupPointDivisor: 2 }, students, [{ groupId: 1, points: 10 }]); },
+    async growthSettings() { return { growthThresholds: [120, 280, 480, 780] }; }
   };
   const lookup = createStudentLookup({ store, sessions: studentSessions('s'.repeat(32), () => now) });
   const { token, standing } = await lookup.login({ classCode: ' room-a ', seat: '1', code });
-  assert.deepEqual(standing, { name: '甲', studentNumber: '1', availablePoints: 10, performanceTotal: 25, rank: 1 });
+  assert.deepEqual(standing, {
+    name: '甲', studentNumber: '1', availablePoints: 10, performanceTotal: 25, rank: 1,
+    topFive: [{ rank: 1, points: 25 }, { rank: 2, points: 8 }], growthThresholds: [120, 280, 480, 780]
+  });
   assert.deepEqual(await lookup.standing(token), standing);
   await assert.rejects(lookup.login({ classCode: 'ROOM-A', seat: '2', code }), { status: 401 });
   await assert.rejects(lookup.login({ classCode: 'ROOM-A', seat: '1', code: newLookupCode() }), { status: 401 });

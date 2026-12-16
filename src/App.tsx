@@ -488,7 +488,7 @@ const removeLocal = (key) => {
 const initialStudentClass = () => {
   if (typeof window === 'undefined') return '';
   const params = new URLSearchParams(window.location.search);
-  return params.get('mode') === 'student' ? params.get('class_id') || '' : '';
+  return params.get('mode') === 'student';
 };
 
 // 只更新 Firestore 文件有改變的學生，維持其他學生物件參照，減少卡片重繪。
@@ -706,8 +706,8 @@ export default function App() {
     <UIContext.Provider value={uiValue}>
       <WebsiteStyleContext.Provider value={{ style: websiteStyle, changeStyle }}>
       <div
-        data-website-style={websiteStyle}
-        style={websiteStyle === 'magic' ? magicThemeCssVars : undefined}
+        data-website-style={viewMode === 'student-personal' ? 'forest' : websiteStyle}
+        style={viewMode !== 'student-personal' && websiteStyle === 'magic' ? magicThemeCssVars : undefined}
         className="forest-app min-h-screen bg-slate-100 font-sans text-slate-800 relative"
       >
         {!isOnline && (
@@ -765,7 +765,20 @@ export default function App() {
 
         {/* 路由切換：學生查分系統 vs 教師系統 */}
         {viewMode === 'student-personal' ? (
-          <StudentLookup onBack={() => setViewMode('teacher')}
+          <StudentLookup
+            onBack={() => {
+              if (new URLSearchParams(window.location.search).get('mode') === 'student') {
+                window.history.replaceState(null, '', window.location.pathname);
+              }
+              setViewMode('teacher');
+            }}
+            growthFor={standing => {
+              const stage = growthStageFor(standing.performanceTotal, standing.growthThresholds);
+              return { name: GROWTH_STAGE_LABELS[stage], image: growthStageImageUrl(stage) };
+            }}
+            renderGrowth={(standing, onBack) => <StudentGrowthCodex performanceTotal={standing.performanceTotal}
+              growthThresholds={standing.growthThresholds} onBack={onBack} />}
+            renderRewards={(cards, onBack) => <StudentRewardGuide cards={cards} onBack={onBack} />}
             renderRecords={(token, standing) => <PersonalRecords token={token} student={standing} />} />
         ) : user && !user.isAnonymous && !isLoggedIn ? (
           <PendingTeacherApproval
@@ -4773,6 +4786,236 @@ type StudentPointEntry = {
 
 type StudentDrawEntry = StudentDrawRecord & { id: string; createdAt?: { toMillis: () => number } };
 
+function StudentGrowthCodex({ performanceTotal, growthThresholds, onBack }) {
+  const milestones = growthStageMilestonesFor(growthThresholds);
+  const currentStage = growthStageFor(performanceTotal, growthThresholds);
+  const stageEntries = GROWTH_STAGE_LABELS.map((name, index) => ({
+    index, stageNumber: index + 1, displayNumber: index + 1, name,
+    minPoints: milestones[index],
+    unlocked: index <= currentStage,
+    isSealedTier: index >= GROWTH_SEALED_START_INDEX,
+    isFinalStage: index === GROWTH_STAGE_LABELS.length - 1,
+  }));
+  const unlockedStageCount = stageEntries.filter(entry => entry.unlocked).length;
+  const nextLockedEntry = stageEntries.find(entry => !entry.unlocked) || null;
+  const remainingToNext = nextLockedEntry ? Math.max(0, Math.round((nextLockedEntry.minPoints - performanceTotal) * 10) / 10) : 0;
+
+  return (
+    <div className="forest-student-guide forest-codex-page min-h-screen p-4 sm:p-6 text-slate-800">
+      <div className="max-w-5xl mx-auto">
+        <header className="relative overflow-hidden rounded-2xl bg-white border border-emerald-100 shadow-sm p-6 sm:p-8 text-center">
+          <button type="button" onClick={onBack} className="absolute top-4 left-4 inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-sm font-bold text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition" title="返回學生查分">
+            <ArrowLeft className="w-4 h-4" /> 返回查分
+          </button>
+          <div className="mx-auto mt-5 sm:mt-2 mb-3 flex h-14 w-14 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 shadow-sm">
+            <BookOpen className="w-7 h-7" />
+          </div>
+          <h1 className="text-2xl sm:text-3xl font-black text-slate-800 tracking-wide">奇幻森林成長圖鑑</h1>
+          <p className="mt-1.5 text-sm text-slate-600">
+            累積表現達到門檻，就會點亮你的成長階段。
+          </p>
+
+          <div className="mx-auto mt-5 max-w-xl rounded-xl border border-emerald-200/80 bg-emerald-50/60 p-3.5 text-left">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm font-bold text-emerald-900">
+              <span className="inline-flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4 text-amber-600" />
+                個人探索進度：{unlockedStageCount} / {stageEntries.length} 階
+              </span>
+              <span className="text-emerald-700">
+                {nextLockedEntry
+                  ? `距下一階（${formatPoints(nextLockedEntry.minPoints)} 分）還差 ${formatPoints(remainingToNext)} 分`
+                  : '你已解鎖全部 18 階傳說森林！'}
+              </span>
+            </div>
+            <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-emerald-200/70">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-emerald-500 via-lime-500 to-amber-500 transition-all duration-500"
+                style={{ width: `${Math.round((unlockedStageCount / stageEntries.length) * 100)}%` }}
+              />
+            </div>
+          </div>
+        </header>
+
+        <main className="mt-6 space-y-8">
+          {GROWTH_CODEX_CHAPTERS.map((chapter) => {
+            const chapterTitle = chapter.title;
+            const items = stageEntries.slice(chapter.range[0], chapter.range[1] + 1);
+            const chapterUnlocked = items.filter(item => item.unlocked).length;
+            return (
+              <section key={chapter.id} aria-label={chapterTitle}>
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 px-1">
+                  <div className="flex items-center gap-2">
+                    <span className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-black ${chapter.sealed ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'}`}>
+                      {chapter.sealed ? '✦' : '♣'}
+                    </span>
+                    <h2 className="text-base sm:text-lg font-black text-slate-800">{chapterTitle}</h2>
+                    {chapter.sealed && (
+                      <span className="rounded-full bg-amber-100/90 px-2.5 py-0.5 text-xs font-bold text-amber-800">
+                        神秘封印區
+                      </span>
+                    )}
+                  </div>
+                  <span className="text-xs font-bold text-slate-500">已點亮 {chapterUnlocked} / {items.length}</span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
+                  {items.map(entry => {
+                    if (entry.unlocked) {
+                      return (
+                        <article
+                          key={entry.stageNumber}
+                          className={`forest-codex-card forest-codex-unlocked relative flex flex-col overflow-hidden rounded-2xl border p-3 sm:p-3.5 transition ${entry.isFinalStage ? 'forest-codex-final' : ''}`}
+                        >
+                          <div className="flex items-center justify-between gap-1 text-xs font-bold">
+                            <span className={`rounded-full px-2 py-0.5 ${entry.isFinalStage ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100/90 text-emerald-800'}`}>
+                              {entry.isFinalStage ? '最終滿級' : `第 ${entry.displayNumber} 階`}
+                            </span>
+                            <span className="text-slate-500">{formatPoints(entry.minPoints)} 分</span>
+                          </div>
+
+                          <div className="forest-codex-stage-art mt-2">
+                            <div
+                              className="forest-codex-tree-img"
+                              style={{ backgroundImage: `url('${growthStageImageUrl(entry.index)}')` }}
+                              role="img"
+                              aria-label={`第 ${entry.displayNumber} 階：${entry.name}`}
+                            />
+                          </div>
+
+                          <h3 className="mt-2.5 text-center text-base sm:text-lg font-black text-slate-800 tracking-wide">
+                            {entry.name}
+                          </h3>
+
+                        </article>
+                      );
+                    }
+
+                    if (entry.isSealedTier) {
+                      return (
+                        <article
+                          key={entry.stageNumber}
+                          className={`forest-codex-card forest-codex-sealed relative flex flex-col overflow-hidden rounded-2xl border p-3 sm:p-3.5 ${entry.isFinalStage ? 'forest-codex-sealed-final' : ''}`}
+                        >
+                          <div className="flex items-center justify-between gap-1 text-xs font-bold">
+                            <span className="rounded-full bg-white/15 px-2 py-0.5 text-amber-200">
+                              {entry.isFinalStage ? '最終滿級' : `第 ${entry.displayNumber} 階`}
+                            </span>
+                            <span className="inline-flex items-center gap-1 text-amber-200/95">
+                              <Lock className="w-3 h-3" /> {formatPoints(entry.minPoints)} 分
+                            </span>
+                          </div>
+
+                          <div className="forest-codex-seed-seal mt-2" aria-label={`第 ${entry.stageNumber} 階神秘種子封印中`}>
+                            <div className="forest-codex-seed-halo" />
+                            <svg viewBox="0 0 120 120" className="forest-codex-seed-svg" aria-hidden="true">
+                              <defs>
+                                <radialGradient id={`seedGlow-${entry.stageNumber}`} cx="50%" cy="45%" r="55%">
+                                  <stop offset="0%" stopColor="#fef3c7" />
+                                  <stop offset="55%" stopColor="#86efac" />
+                                  <stop offset="100%" stopColor="#166534" />
+                                </radialGradient>
+                              </defs>
+                              <circle cx="60" cy="60" r="46" fill="none" stroke="rgba(253,230,138,0.35)" strokeWidth="1.5" strokeDasharray="5 5" />
+                              <circle cx="60" cy="60" r="36" fill="rgba(255,255,255,0.06)" stroke="rgba(167,243,208,0.4)" strokeWidth="1.2" />
+                              <path d="M60 27 C75 42, 82 62, 74 79 C68 90, 52 90, 46 79 C38 62, 45 42, 60 27 Z" fill={`url(#seedGlow-${entry.stageNumber})`} stroke="#fef08a" strokeWidth="2" />
+                              <path d="M60 36 C56 52, 57 68, 60 82" fill="none" stroke="rgba(255,255,255,0.55)" strokeWidth="2" strokeLinecap="round" />
+                              <circle cx="32" cy="34" r="2.2" fill="#fde68a" />
+                              <circle cx="90" cy="40" r="1.8" fill="#bbf7d0" />
+                              <circle cx="86" cy="84" r="2.2" fill="#fde68a" />
+                              <circle cx="34" cy="82" r="1.6" fill="#bbf7d0" />
+                            </svg>
+                            <span className="forest-codex-seed-q" aria-hidden="true">?</span>
+                          </div>
+
+                          <h3 className="mt-2.5 text-center text-base sm:text-lg font-black tracking-widest text-amber-100">
+                            ???
+                          </h3>
+
+                          <div className="mt-2 rounded-xl border border-amber-200/25 bg-black/20 px-2.5 py-2 text-center text-xs font-bold text-amber-100/90">
+                            <div>神秘種子封印中</div>
+                            <div className="mt-0.5 text-[11px] font-semibold text-emerald-200/90">
+                              累積達 {formatPoints(entry.minPoints)} 分解除封印
+                            </div>
+                          </div>
+                        </article>
+                      );
+                    }
+
+                    return (
+                      <article
+                        key={entry.stageNumber}
+                        className="forest-codex-card forest-codex-silhouette relative flex flex-col overflow-hidden rounded-2xl border p-3 sm:p-3.5"
+                      >
+                        <div className="flex items-center justify-between gap-1 text-xs font-bold">
+                          <span className="rounded-full bg-slate-200/80 px-2 py-0.5 text-slate-600">
+                            第 {entry.displayNumber} 階
+                          </span>
+                          <span className="inline-flex items-center gap-1 text-slate-500">
+                            <Lock className="w-3 h-3" /> {formatPoints(entry.minPoints)} 分解鎖
+                          </span>
+                        </div>
+
+                        <div className="forest-codex-stage-art mt-2" aria-label={`第 ${entry.stageNumber} 階未解鎖剪影`}>
+                          <div
+                            className="forest-codex-tree-img forest-codex-tree-silhouette"
+                            style={{ backgroundImage: `url('${growthStageImageUrl(entry.index)}')` }}
+                          />
+                          <div className="forest-codex-question-badge" aria-hidden="true">?</div>
+                        </div>
+
+                        <h3 className="mt-2.5 text-center text-base sm:text-lg font-black tracking-widest text-slate-500">
+                          ???
+                        </h3>
+
+                        <div className="mt-2 rounded-xl border border-dashed border-slate-300/80 bg-white/55 px-2.5 py-2 text-center text-xs font-bold text-slate-500">
+                          {formatPoints(entry.minPoints)} 分解鎖 / ???
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              </section>
+            );
+          })}
+        </main>
+
+        <p className="mx-auto mt-8 max-w-2xl text-center text-xs leading-5 text-slate-500">
+          累積表現積分會持續成長，兌換獎勵不會讓已點亮的森林圖鑑熄滅！
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function StudentRewardGuide({ cards: configuredCards, onBack }) {
+  const cards = configuredCards ?? withCardImages(DRAW_CARD_DEFAULTS);
+
+  return (
+    <div className="forest-student-guide min-h-screen p-4 sm:p-6 text-slate-800">
+      <div className="max-w-5xl mx-auto">
+        <header className="relative overflow-hidden rounded-2xl bg-white border border-emerald-100 shadow-sm p-6 sm:p-8 text-center">
+          <button type="button" onClick={onBack} className="absolute top-4 left-4 inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-sm font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition" title="返回學生查分"><ArrowLeft className="w-4 h-4" /> 返回查分</button>
+          <div className="mx-auto mt-4 mb-3 flex h-14 w-14 items-center justify-center rounded-full bg-amber-100 text-3xl shadow-sm">🎁</div>
+          <h1 className="text-2xl sm:text-3xl font-black text-slate-800">班級獎勵卡說明</h1>
+          <p className="mt-2 text-sm text-slate-500">查看本班提供的獎勵卡。</p>
+        </header>
+
+        {cards.length === 0 && <p className="mt-6 text-center text-slate-600">目前沒有開放的獎勵卡。</p>}
+        <main className="mt-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {cards.map((card, index) => (
+            <article key={index} className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md">
+              <img src={cardImageUrl(card)} alt={`${card.name} 圖案`} className="aspect-[4/5] w-full object-cover bg-slate-100" loading="lazy" />
+              <div className="p-4"><h2 className="font-black text-slate-800">{card.name}</h2><p className="mt-2 text-sm leading-6 text-slate-600">{card.desc || card.description || '請依老師說明使用此獎勵卡。'}</p></div>
+            </article>
+          ))}
+        </main>
+
+        <p className="mx-auto mt-7 max-w-2xl text-center text-xs leading-5 text-slate-500">獎勵卡使用時請依老師指示進行，並一起維護班級秩序與學習時間。</p>
+      </div>
+    </div>
+  );
+}
+
 function PersonalRecords({ token, student }: { token: string; student: { name: string; studentNumber: string } }) {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<StudentRecordsTab>('points');
@@ -4794,7 +5037,7 @@ function PersonalRecords({ token, student }: { token: string; student: { name: s
   }, [open, token]);
   return <>
     <button type="button" onClick={() => { setTab('points'); setOpen(true); }}
-      className="mr-3 rounded-lg border border-emerald-200 px-3 py-1.5 text-sm text-emerald-900">查看個人紀錄</button>
+      className="rounded-xl bg-emerald-900 px-4 py-2.5 font-bold text-white hover:bg-emerald-800">查看個人紀錄</button>
     {open && <StudentRecordsView student={student} tab={tab} onTabChange={setTab} onClose={() => setOpen(false)}
       entries={records?.points ?? null} draws={records?.draws ?? null} error={error} drawError={Boolean(error)} />}
   </>;

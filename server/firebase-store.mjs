@@ -6,6 +6,24 @@ export function firebaseStore(db, namespace) {
   const credentialRef = id => data.collection('student_lookup_credentials').doc(id);
   return {
     data,
+    async growthSettings(classId) {
+      const room = (await data.collection('classes').doc(classId).get()).data();
+      const thresholds = room?.growthThresholds;
+      return { growthThresholds: Array.isArray(thresholds) ? thresholds.filter(Number.isSafeInteger).slice(0, 4) : [] };
+    },
+    async rewardGuide(classId) {
+      const settings = (await data.collection('reward_cards').doc(classId).get()).data();
+      if (!Array.isArray(settings?.cards) || !settings.cards.length) return { cards: null };
+      const imageKeyPattern = /^[a-z0-9][a-z0-9_-]{0,80}$/i;
+      const imageFilePattern = /^[a-z0-9][a-z0-9._-]{0,80}\.(jpg|jpeg|png|webp)$/i;
+      const cards = settings.cards.slice(0, 40).filter(card => card && card.enabled !== false).map(card => ({
+        name: typeof card.name === 'string' ? card.name : '獎勵卡',
+        desc: typeof card.desc === 'string' ? card.desc : typeof card.description === 'string' ? card.description : '',
+        imageKey: imageKeyPattern.test(card.imageKey || card.id || '') ? card.imageKey || card.id : 'class_applause',
+        imageFile: imageFilePattern.test(card.imageFile || '') ? card.imageFile : ''
+      }));
+      return { cards };
+    },
     credentialRef,
     async credential(id) { return (await credentialRef(id).get()).data(); },
     async authorizeClass(uid, classId) {
