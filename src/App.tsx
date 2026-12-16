@@ -5001,11 +5001,11 @@ function StudentRewardGuide({ cards: configuredCards, onBack }) {
         </header>
 
         {cards.length === 0 && <p className="mt-6 text-center text-slate-600">目前沒有開放的獎勵卡。</p>}
-        <main className="mt-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        <main className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
           {cards.map((card, index) => (
             <article key={index} className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md">
-              <img src={cardImageUrl(card)} alt={`${card.name} 圖案`} className="aspect-[4/5] w-full object-cover bg-slate-100" loading="lazy" />
-              <div className="p-4"><h2 className="font-black text-slate-800">{card.name}</h2><p className="mt-2 text-sm leading-6 text-slate-600">{card.desc || card.description || '請依老師說明使用此獎勵卡。'}</p></div>
+              <img src={cardImageUrl(card)} alt={`${card.name} 圖案`} className="aspect-[4/5] w-full bg-slate-100 object-contain" loading="lazy" />
+              <div className="p-3"><h2 className="break-words text-sm font-black text-slate-800">{card.name}</h2><p className="mt-1.5 break-words text-sm leading-5 text-slate-600">{card.desc || card.description || '請依老師說明使用此獎勵卡。'}</p></div>
             </article>
           ))}
         </main>
