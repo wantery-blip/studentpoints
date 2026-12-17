@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, createContext, useContext } from 'react';
 import { createPortal } from 'react-dom';
+import { ScoreImportModal } from './ScoreImportModal';
+import { commitScoreChunk, scoreBatchChunks, undoScoreChunk, type ScoreEntry, type ScoreUndoItem } from './scoreBatches';
 import { BulkStudentCodes } from './BulkStudentCodes';
 import { IssueStudentCode, requestStudentApi, StudentLookup, studentApiUrl } from './StudentLookup';
 import { initializeApp } from 'firebase/app';
@@ -1148,6 +1150,8 @@ function Dashboard({ user, teacherId, onLogout }) {
   const [showCreateClassModal, setShowCreateClassModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [showBatchActionModal, setShowBatchActionModal] = useState(false);
+  const [showScoreImportModal, setShowScoreImportModal] = useState(false);
+  const scoreBatchBusy = useRef(false);
   const [showStatsModal, setShowStatsModal] = useState(false);
   const [showDailyPrompt, setShowDailyPrompt] = useState(false);
   const [historyStudent, setHistoryStudent] = useState<any>(null);
@@ -1168,7 +1172,7 @@ function Dashboard({ user, teacherId, onLogout }) {
 
   // 浮動視窗開啟時，背景頁面不能跟著捲動或撐出額外捲軸。
   useEffect(() => {
-    const modalOpen = showAddModal || showBatchActionModal || showStatsModal || showSettingsModal;
+    const modalOpen = showAddModal || showBatchActionModal || showScoreImportModal || showStatsModal || showSettingsModal;
     if (!modalOpen) return undefined;
     const previousOverflow = document.body.style.overflow;
     const previousPaddingRight = document.body.style.paddingRight;
@@ -1179,7 +1183,7 @@ function Dashboard({ user, teacherId, onLogout }) {
       document.body.style.overflow = previousOverflow;
       document.body.style.paddingRight = previousPaddingRight;
     };
-  }, [showAddModal, showBatchActionModal, showStatsModal, showSettingsModal]);
+  }, [showAddModal, showBatchActionModal, showScoreImportModal, showStatsModal, showSettingsModal]);
   
   // 學生管理視窗：單筆新增、批次新增、名單編輯。
   const [addTab, setAddTab] = useState('single');
@@ -1384,6 +1388,7 @@ function Dashboard({ user, teacherId, onLogout }) {
 
   // 切換班級
   const handleClassChange = (e) => {
+    if (scoreBatchBusy.current) return;
     const newId = e.target.value;
     setSelectedClassId(newId);
     setLastAction(null);
@@ -1959,6 +1964,7 @@ function Dashboard({ user, teacherId, onLogout }) {
   };
 
   const updatePoints = useCallback(async (student, change, reason, isRedemption = false, adjustMode: 'both' | 'available' | 'performance' = 'both') => {
+    if (!Number.isFinite(change) || change === 0 || (isRedemption && change > 0)) return false;
     try {
       const effectiveMode = isRedemption ? 'available' : adjustMode;
       const historyType = isRedemption
@@ -1980,13 +1986,22 @@ function Dashboard({ user, teacherId, onLogout }) {
       const historyRef = doc(collection(db, 'artifacts', appId, 'public', 'data', 'point_history'));
       await runTransaction(db, async transaction => {
         const snapshot = await transaction.get(studentRef);
-        if (!snapshot.exists()) throw new Error('找不到學生資料');
+        if (!snapshot.exists() || snapshot.data().classId !== selectedClassId) throw new Error('找不到學生資料');
         const current = snapshot.data();
         const availablePoints = pointValue(current.points);
         const performancePoints = performanceBasePointsFor(current);
-        const totalAvailable = availablePoints + groupContribution(current, groupPoints, groupPointDivisor, includeGroupPointsInIndividualTotal);
-        if (isRedemption && totalAvailable + change < 0) {
-          throw new Error('INSUFFICIENT_POINTS');
+        if (isRedemption) {
+          const room = await transaction.get(doc(db, 'artifacts', appId, 'public', 'data', 'classes', selectedClassId));
+          if (!room.exists()) throw new Error('找不到班級資料');
+          const settings = room.data();
+          const includeGroup = settings.includeGroupPointsInIndividualTotal !== false;
+          const currentGroupPoints = {};
+          if (includeGroup && current.groupId != null) {
+            const group = await transaction.get(doc(db, 'artifacts', appId, 'public', 'data', 'group_points', `${selectedClassId}_${current.groupId}`));
+            currentGroupPoints[current.groupId] = group.data()?.points ?? 0;
+          }
+          const totalAvailable = availablePointsFor(current, currentGroupPoints, settings.groupPointDivisor, includeGroup);
+          if (totalAvailable + change < 0) throw new Error('INSUFFICIENT_POINTS');
         }
         const nextPoints = effectiveMode === 'performance' ? availablePoints : availablePoints + change;
         const nextPerformance = effectiveMode === 'available' ? performancePoints : performancePoints + change;
@@ -2028,7 +2043,7 @@ function Dashboard({ user, teacherId, onLogout }) {
       notify('更新分數失敗', 'error');
       return false;
     }
-  }, [groupPointDivisor, groupPoints, includeGroupPointsInIndividualTotal, notify, reportQuotaError, selectedClassId, sendScoreLog, teacherId]);
+  }, [notify, reportQuotaError, selectedClassId, sendScoreLog, teacherId]);
 
   const revertStudentHistoryEntry = useCallback(async (studentId, entry) => {
     const change = Number(entry?.change || 0);
@@ -2084,7 +2099,8 @@ function Dashboard({ user, teacherId, onLogout }) {
   }, [askConfirm, notify, reportQuotaError, revertStudentHistoryEntry]);
 
   const handleUndoLastAction = useCallback(async () => {
-    if (!lastAction || undoingAction) return;
+    if (!lastAction || undoingAction || scoreBatchBusy.current) return;
+    scoreBatchBusy.current = true;
     setUndoingAction(true);
     try {
       if (lastAction.kind === 'student') {
@@ -2095,20 +2111,9 @@ function Dashboard({ user, teacherId, onLogout }) {
           reason: lastAction.label
         });
       } else if (lastAction.kind === 'batch') {
-        for (let start = 0; start < lastAction.items.length; start += 225) {
-          const batch = writeBatch(db);
-          lastAction.items.slice(start, start + 225).forEach(item => {
-            const studentRef = doc(db, 'artifacts', appId, 'public', 'data', 'student_points', item.studentId);
-            const historyRef = doc(db, 'artifacts', appId, 'public', 'data', 'point_history', item.historyId);
-            batch.update(studentRef, {
-              points: increment(-lastAction.points),
-              performancePoints: increment(-lastAction.points),
-              lastReason: '復原多人加扣分',
-              lastUpdate: serverTimestamp()
-            });
-            batch.delete(historyRef);
-          });
-          await batch.commit();
+        const items: ScoreUndoItem[] = lastAction.items.map(item => ({ ...item, change: item.change ?? lastAction.points }));
+        for (const chunk of scoreBatchChunks(items, MAX_BATCH_WRITES)) {
+          await undoScoreChunk(db, appId, lastAction.classId, lastAction.id, chunk);
         }
       } else if (lastAction.kind === 'group') {
         await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'group_points', `${lastAction.classId}_${lastAction.groupId}`), {
@@ -2166,58 +2171,61 @@ function Dashboard({ user, teacherId, onLogout }) {
       if (reportQuotaError(err)) return;
       notify('復原失敗，請稍後再試', 'error');
     } finally {
+      scoreBatchBusy.current = false;
       setUndoingAction(false);
     }
   }, [lastAction, notify, reportQuotaError, revertStudentHistoryEntry, undoingAction]);
 
-  const handleBatchPointsUpdate = async (points, reason, targetStudentIds: string[]) => {
-    const selectedStudents = students.filter(student => targetStudentIds.includes(student.id));
-    if (selectedStudents.length === 0) {
-      notify('請至少選擇一位學生', 'error'); return;
+  const handleVariableBatchPointsUpdate = async (entries: ScoreEntry[], historyType = '匯入加扣分') => {
+    if (scoreBatchBusy.current) return false;
+    const roster = new Set(students.map(student => student.id));
+    const valid = entries
+      .filter(({ studentId, change }) => roster.has(studentId) && Number.isFinite(change) && change !== 0)
+      .map(entry => ({
+        ...entry,
+        reason: entry.reason?.trim() || (entry.change > 0 ? '匯入加分' : '匯入扣分')
+      }));
+    if (!selectedClassId || !valid.length || historyType === DRAW_HISTORY_TYPE || historyType === '兌獎') {
+      notify('沒有可執行的加扣分資料', 'error');
+      return false;
     }
-    const finalReason = reason || (points > 0 ? '多人加分' : '多人扣分');
+    scoreBatchBusy.current = true;
     const eventId = doc(collection(db, 'artifacts', appId, 'public', 'data', 'point_history')).id;
-    const undoItems: Array<{ studentId: string; historyId: string }> = [];
+    const committed: Awaited<ReturnType<typeof commitScoreChunk>> = [];
     try {
-      // 每位學生會同時更新分數和建立一筆歷程，故每批最多 225 位。
-      for (let start = 0; start < selectedStudents.length; start += 225) {
-        const batch = writeBatch(db);
-        selectedStudents.slice(start, start + 225).forEach(student => {
-          const studentRef = doc(db, 'artifacts', appId, 'public', 'data', 'student_points', student.id);
-          batch.update(studentRef, {
-            points: increment(points),
-            // 既有資料若尚未初始化，仍以當下 points 為基準後再加上本次分數。
-            performancePoints: typeof student.performancePoints === 'number'
-              ? increment(points)
-              : pointValue(student.points) + points,
-            lastReason: finalReason,
-            lastUpdate: serverTimestamp()
-          });
-          const historyRef = doc(collection(db, 'artifacts', appId, 'public', 'data', 'point_history'));
-          undoItems.push({ studentId: student.id, historyId: historyRef.id });
-          batch.set(historyRef, {
-            classId: selectedClassId, studentId: student.id, teacherId, change: points,
-            reason: finalReason, groupId: student.groupId ?? null,
-            type: '多人加扣分', eventId, createdAt: serverTimestamp()
-          });
-        });
-        await batch.commit();
+      for (const chunk of scoreBatchChunks(valid, MAX_BATCH_WRITES)) {
+        committed.push(...await commitScoreChunk(db, appId, selectedClassId, teacherId, eventId, historyType, chunk));
       }
-      setLastAction({
-        id: eventId,
-        kind: 'batch',
-        classId: selectedClassId,
-        points,
-        items: undoItems,
-        label: `多人${points > 0 ? `+${points}` : points} 分（${selectedStudents.length} 人）`
-      });
-      setShowBatchActionModal(false);
-      notify(`${selectedStudents.length} 位學生已${points > 0 ? `加 ${points}` : `扣 ${Math.abs(points)}`} 分！`);
-    } catch (err) { 
-      console.error(err); 
-      if (reportQuotaError(err)) return;
-      notify('多人更新失敗', 'error');
+    } catch (err) {
+      console.error(err);
+      const quota = reportQuotaError(err);
+      if (committed.length) {
+        notify(`已儲存 ${committed.length} 筆，另 ${valid.length - committed.length} 筆未寫入。可先復原上一步再重新執行。`, 'error');
+      } else if (!quota) {
+        notify('加扣分寫入失敗，請稍後再試', 'error');
+      }
+    } finally {
+      scoreBatchBusy.current = false;
     }
+    if (!committed.length) return false;
+    const items = committed.map(row => row.item);
+    const people = new Set(items.map(item => item.studentId)).size;
+    const label = `${historyType}（共 ${items.length} 筆／${people} 人）`;
+    setLastAction({ id: eventId, kind: 'batch', classId: selectedClassId, items, label });
+    sendScoreLog(committed.map(row => row.log));
+    // Close the modal even on partial success so the same rows cannot be submitted again by accident.
+    setShowScoreImportModal(false);
+    setShowBatchActionModal(false);
+    if (committed.length === valid.length) notify(`已完成${label}`);
+    return committed.length === valid.length;
+  };
+
+  const handleBatchPointsUpdate = (points, reason, targetStudentIds: string[]) => {
+    const finalReason = reason || (points > 0 ? '多人加分' : '多人扣分');
+    return handleVariableBatchPointsUpdate(
+      [...new Set(targetStudentIds)].map(studentId => ({ studentId, change: points, reason: finalReason })),
+      '多人加扣分'
+    );
   };
 
   const deleteStudent = useCallback((studentId, studentName) => {
@@ -2603,6 +2611,9 @@ function Dashboard({ user, teacherId, onLogout }) {
                 <Zap className="w-4 h-4" />
                 <span>多人加分</span>
               </button>
+              <button type="button" onClick={() => setShowScoreImportModal(true)} className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-white px-3 py-2 text-sm font-medium text-emerald-800 hover:bg-emerald-50">
+                <Upload className="w-4 h-4" /> 匯入加扣分
+              </button>
               <button onClick={() => setShowStatsModal(true)} className="flex items-center gap-2 bg-emerald-600 text-white px-3 py-2 rounded-lg hover:bg-emerald-700 transition shadow-md text-sm font-medium">
                 <BarChart3 className="w-4 h-4" />
                 <span>統計</span>
@@ -2987,6 +2998,10 @@ function Dashboard({ user, teacherId, onLogout }) {
           presets={actionPresets}
           students={students}
         />
+      )}
+      {showScoreImportModal && (
+        <ScoreImportModal key={selectedClassId} students={students} normalizeSeatNumber={normalizeSeatNumber}
+          onConfirm={handleVariableBatchPointsUpdate} onClose={() => setShowScoreImportModal(false)} notify={notify} />
       )}
 
       {/* 5. 班級分數統計與 CSV 匯出視窗 */}
@@ -5451,7 +5466,7 @@ function SharedScorePanel({ student, presets, onUpdatePoints, onOpenDraw, onClea
               disabled={!student || updating || insufficient}
               onClick={() => opensDraw
                 ? onOpenDraw(student, preset)
-                : applyScore(preset.value, isRedeem ? `兌獎：${preset.label}` : preset.label, isRedeem, isRedeem ? 'available' : 'both')}
+                : applyScore(isRedeem ? -needed : preset.value, isRedeem ? `兌獎：${preset.label}` : preset.label, isRedeem, isRedeem ? 'available' : 'both')}
               title={insufficient ? `可兌換點數不足（目前 ${formatPoints(currentAvailable)} 分，需要 ${needed} 分）` : undefined}
               className={`h-20 rounded-lg border px-1 text-center text-sm font-bold transition disabled:opacity-40 disabled:cursor-not-allowed ${isRedeem ? 'border-amber-200 text-amber-800 bg-amber-50 hover:bg-amber-100' : preset.value > 0 ? 'border-blue-200 text-blue-700 bg-blue-50 hover:bg-blue-100' : 'border-pink-200 text-pink-700 bg-pink-50 hover:bg-pink-100'}`}
             >

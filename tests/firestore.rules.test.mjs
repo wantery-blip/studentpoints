@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import test, { after, before, beforeEach } from 'node:test';
 import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing';
 import { collection, deleteDoc, doc, getDoc, getDocs, increment, query, runTransaction, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore';
+import { commitScoreChunk, scoreBatchChunks, undoScoreChunk } from '../src/scoreBatches.ts';
 
 const projectId = 'class-points-rules-test';
 const namespace = 'default-app-id';
@@ -70,6 +71,60 @@ test('累積表現必須是數字，且新建學生須同時保存兩種分數',
   await assertSucceeds(setDoc(doc(db, path('student_points', 'student-with-performance')), {
     name: '兩種分數都有', studentNumber: '05', gender: '', points: 0, performancePoints: 0, classId: 'class-a'
   }));
+});
+
+test('異質加扣分逐筆記錄，同一學生多筆可完整復原，重試不會重複扣分', async () => {
+  const db = teacherDb('teacher-a');
+  const first = doc(db, path('student_points', 'student-a'));
+  const second = doc(db, path('student_points', 'student-c'));
+  await setDoc(second, { name: '林小新', studentNumber: '03', gender: '', points: 1, performancePoints: 10, classId: 'class-a' });
+  const entries = [
+    { studentId: 'student-a', change: 5, reason: '表現佳' },
+    { studentId: 'student-c', change: -3, reason: '補登扣分' },
+    { studentId: 'student-a', change: -2, reason: '更正' }
+  ];
+  const readScores = async ref => {
+    const { points, performancePoints, lastReason } = (await getDoc(ref)).data();
+    return [points, performancePoints, lastReason];
+  };
+  const eventId = 'import-test';
+  const chunks = scoreBatchChunks(entries, 3);
+  assert.equal(chunks.length, 2);
+  assert.deepEqual(chunks[0].map(row => row.studentId), ['student-a', 'student-a']);
+  const committed = [];
+  for (const chunk of chunks) committed.push(...await commitScoreChunk(db, namespace, 'class-a', 'legacy-a', eventId, '匯入加扣分', chunk));
+  assert.deepEqual(await readScores(first), [6, 6, '更正']);
+  assert.deepEqual(await readScores(second), [-2, 7, '補登扣分']);
+  const histories = query(collection(db, path('point_history')), where('classId', '==', 'class-a'), where('eventId', '==', eventId));
+  assert.deepEqual((await getDocs(histories)).docs.map(row => row.data().change).sort((a, b) => a - b), [-3, -2, 5]);
+  assert.deepEqual(committed.map(({ log }) => log.change), [5, -2, -3]);
+  const undo = scoreBatchChunks(committed.map(row => row.item), 3);
+  await undoScoreChunk(db, namespace, 'class-a', eventId, undo[0]);
+  for (const chunk of undo) await undoScoreChunk(db, namespace, 'class-a', eventId, chunk);
+  assert.deepEqual(await readScores(first), [3, 3, '復原批次加扣分']);
+  assert.deepEqual(await readScores(second), [1, 10, '復原批次加扣分']);
+  assert.equal((await getDocs(histories)).size, 0);
+  assert.ok((await getDoc(doc(db, path('point_history', 'history-a')))).exists());
+});
+
+test('同一學生超過單批上限時分批提交，跨批仍能完整復原', async () => {
+  const db = teacherDb('teacher-a');
+  const entries = Array.from({ length: 450 }, () => ({ studentId: 'student-a', change: 1, reason: '批次測試' }));
+  const eventId = 'large-import-test';
+  const chunks = scoreBatchChunks(entries, 450);
+  assert.deepEqual(chunks.map(chunk => chunk.length), [449, 1]);
+  const items = [];
+  for (const chunk of chunks) {
+    const records = await commitScoreChunk(db, namespace, 'class-a', 'legacy-a', eventId, '匯入加扣分', chunk);
+    items.push(...records.map(record => record.item));
+  }
+  const student = doc(db, path('student_points', 'student-a'));
+  assert.equal((await getDoc(student)).data().points, 453);
+  for (const chunk of scoreBatchChunks(items, 450)) await undoScoreChunk(db, namespace, 'class-a', eventId, chunk);
+  const result = (await getDoc(student)).data();
+  assert.deepEqual([result.points, result.performancePoints], [3, 3]);
+  const histories = query(collection(db, path('point_history')), where('classId', '==', 'class-a'), where('eventId', '==', eventId));
+  assert.equal((await getDocs(histories)).size, 0);
 });
 
 test('教師可設定允許的自動登出時間，但不可寫入任意分鐘數', async () => {
