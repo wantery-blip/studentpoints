@@ -91,7 +91,8 @@ import {
   Info,
   Sprout,
   BookOpen,
-  RotateCcw
+  RotateCcw,
+  Gift
 } from 'lucide-react';
 
 // --- Firebase Configuration & Initialization ---
@@ -1135,6 +1136,7 @@ function Dashboard({ user, teacherId, onLogout }) {
   
   // 視圖切換：'list' (列表模式) | 'group' (小組模式)
   const [dashboardView, setDashboardView] = useState('list');
+  const [drawOnlyMode, setDrawOnlyMode] = useState(false);
   
   // Modal 開關狀態
   const [isLoggingOut, setIsLoggingOut] = useState(false);
@@ -2778,6 +2780,22 @@ function Dashboard({ user, teacherId, onLogout }) {
 
           <div className="w-px h-8 bg-slate-200 mx-1 hidden sm:block"></div>
           
+          {selectedClassId && (
+            <button
+              type="button"
+              onClick={() => setDrawOnlyMode(prev => !prev)}
+              aria-pressed={drawOnlyMode}
+              aria-label="學生抽獎模式"
+              title={drawOnlyMode ? '抽獎模式已開啟（點學生只顯示抽獎，再點一次關閉）' : '開啟抽獎模式（點學生只顯示抽獎，隱藏加扣分）'}
+              className={`flex items-center justify-center p-2 rounded-lg border transition ${
+                drawOnlyMode
+                  ? 'bg-amber-500 text-amber-950 border-amber-400 hover:bg-amber-400 shadow-md ring-2 ring-amber-200'
+                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50 shadow-sm'
+              }`}
+            >
+              <Gift className="w-4 h-4" />
+            </button>
+          )}
           <button onClick={() => setShowSettingsModal(true)} className="flex items-center gap-2 bg-white text-slate-600 px-3 py-2 rounded-lg hover:bg-slate-50 border border-slate-200 transition shadow-sm text-sm" title="系統設定">
             <Settings className="w-4 h-4" />
           </button>
@@ -3164,6 +3182,7 @@ function Dashboard({ user, teacherId, onLogout }) {
         <SharedScoreModal
           student={selectedScoreStudent}
           presets={actionPresets}
+          drawOnlyMode={drawOnlyMode}
           onUpdatePoints={updatePoints}
           onOpenDraw={openStudentDraw}
           onClose={() => setSelectedScoreStudent(null)}
@@ -5557,7 +5576,7 @@ function StudentDrawModal({ student, session, onDraw, onActivity, onClose }: {
 }
 
 // --- 共用加扣分面板與精簡學生卡 ---
-function SharedScorePanel({ student, presets, onUpdatePoints, onOpenDraw, onClear }) {
+function SharedScorePanel({ student, presets, onUpdatePoints, onOpenDraw, onClear, drawOnlyMode = false }) {
   const [customOpen, setCustomOpen] = useState(false);
   const [customPoints, setCustomPoints] = useState('');
   const [customReason, setCustomReason] = useState('');
@@ -5592,6 +5611,44 @@ function SharedScorePanel({ student, presets, onUpdatePoints, onOpenDraw, onClea
     setCustomReason('');
     setCustomMode('both');
   };
+
+  const redemptionPresets = presets.filter(preset => Boolean(preset.isRedemption));
+
+  if (drawOnlyMode) {
+    return (
+      <section className="mb-3 rounded-2xl border border-amber-200 bg-amber-50/45 p-5 text-center" aria-label="學生抽獎兌換面板">
+        <p className="text-sm font-bold text-slate-600">可兌換點數</p>
+        <p className="mt-1 text-4xl font-black text-amber-800 tabular-nums">{formatPoints(currentAvailable)} <span className="text-lg font-bold">分</span></p>
+        {redemptionPresets.length > 0 ? (
+          <div className="mt-5 flex flex-wrap justify-center gap-3">
+            {redemptionPresets.map(preset => {
+              const opensDraw = isDrawPreset(preset);
+              const needed = Math.abs(Number(preset.value));
+              const insufficient = Boolean(student) && currentAvailable < needed;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  disabled={!student || updating || insufficient}
+                  onClick={() => opensDraw
+                    ? onOpenDraw(student, preset)
+                    : applyScore(-needed, `兌獎：${preset.label}`, true, 'available')}
+                  title={insufficient ? `可兌換點數不足（目前 ${formatPoints(currentAvailable)} 分，需要 ${needed} 分）` : undefined}
+                  className="min-w-[12rem] flex-1 max-w-xs rounded-xl border border-amber-400 bg-amber-500 px-5 py-4 text-amber-950 shadow-md transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  <span className="block text-xl font-black">{opensDraw ? `抽卡 −${needed}` : `兌獎 −${needed}`}</span>
+                  <span className="mt-1 block text-sm font-bold">{preset.label}</span>
+                  {insufficient && <span className="mt-1 block text-xs font-bold text-red-800">點數不足（需 {needed} 分）</span>}
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <p className="mt-4 text-sm font-bold text-slate-500">尚未設定抽獎或兌獎項目，請至「系統設定」新增。</p>
+        )}
+      </section>
+    );
+  }
 
   return (
     <section className="forest-shared-panel mb-5" aria-label="共用加扣分面板">
@@ -5660,20 +5717,20 @@ function SharedScorePanel({ student, presets, onUpdatePoints, onOpenDraw, onClea
   );
 }
 
-function SharedScoreModal({ student, presets, onUpdatePoints, onOpenDraw, onClose }) {
+function SharedScoreModal({ student, presets, onUpdatePoints, onOpenDraw, onClose, drawOnlyMode = false }) {
   return createPortal(
-    <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/45 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label={`${student.name} 的加扣分`}>
+    <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/45 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label={`${student.name} 的${drawOnlyMode ? '抽獎兌換' : '加扣分'}`}>
       <div className="forest-score-modal w-full max-w-3xl overflow-hidden rounded-2xl bg-[#fffef9] shadow-2xl animate-fade-in-up">
         <div className="forest-score-modal-titlebar flex items-center justify-between px-5 py-4">
           <div className="min-w-0">
-            <p className="text-xs font-bold tracking-[.14em] text-white/70">學生積分操作</p>
+            <p className="text-xs font-bold tracking-[.14em] text-white/70">{drawOnlyMode ? '學生抽獎兌換模式' : '學生積分操作'}</p>
             <h3 className="truncate text-lg font-bold text-white">{student.studentNumber || '未編號'}　{student.name}</h3>
           </div>
           <button type="button" onClick={onClose} className="rounded-full p-2 text-white/85 hover:bg-white/15 hover:text-white" aria-label="關閉加扣分視窗"><X className="h-5 w-5" /></button>
         </div>
         <div className="p-4 sm:p-5">
-          <SharedScorePanel student={student} presets={presets} onUpdatePoints={onUpdatePoints} onOpenDraw={onOpenDraw} onClear={onClose} />
-          <p className="mt-1 text-center text-xs text-slate-500">加扣分項目可在「系統設定」中調整；套用後會立即同步積分與紀錄。</p>
+          <SharedScorePanel student={student} presets={presets} drawOnlyMode={drawOnlyMode} onUpdatePoints={onUpdatePoints} onOpenDraw={onOpenDraw} onClear={onClose} />
+          <p className="mt-1 text-center text-xs text-slate-500">{drawOnlyMode ? '目前已開啟抽獎模式（頂欄禮物盒可切回一般模式），加扣分按鈕已隱藏。' : '加扣分項目可在「系統設定」中調整；套用後會立即同步積分與紀錄。'}</p>
         </div>
       </div>
     </div>, document.body
