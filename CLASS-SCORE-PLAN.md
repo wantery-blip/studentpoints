@@ -6,8 +6,8 @@
 
 - 第一階段已建立 `src/classScoreMath.ts` 的倍率解析、十分位運算、台灣日期與缺席座號解析，以及 `src/classScoreTypes.ts` 的資料結構草案。
 - `tests/class-score-math.test.mjs` 驗證倍率、精度、台灣跨日及座號解析。尚未執行此功能的 Firestore 整合、畫面及完整驗收。
-- 第二階段已加入全班交易、批次復原、十分位寫入、`joinedDate` 與 Firestore 規則。正式環境須先發布相容規則，才能使用新版新增學生與全班計分。
-- 教師操作頁、投影頁與備份仍待接上。
+- 第二階段已加入全班交易、批次復原、十分位寫入、`joinedDate` 與 Firestore 規則。新增學生可相容舊規則並保留 `createdAt`，正式開啟全班計分前須發布新版規則。
+- 教師操作頁與同瀏覽器教師登入的投影路由已接上。本機 Chrome 搭配 Firebase 模擬器驗證了 1280px 導覽單列，以及投影頁只呈現班級總分和進度。Google 試算表備份及跨主題畫面驗收仍待完成。
 - 教室 EXE 的原始碼、建置腳本和相關後端程式已存入 GitHub，EXE 執行檔保留在原電腦。重新部署前仍應核對正式 Cloud Run 的版本與設定。
 - 本文件與基礎運算檔案不包含帳密、權杖或 `.env`。在另一台電腦先執行 `git pull --ff-only origin main`，再閱讀本文件、`STYLE_ASSETS.md` 和目前程式碼。
 

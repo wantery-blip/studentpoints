@@ -839,6 +839,24 @@ body {
   box-shadow: 0 1px 4px rgba(35,71,45,.10) !important;
 }
 
+.class-score-card {
+  color: var(--forest-ink);
+  background: color-mix(in srgb, var(--forest-paper) 76%, white);
+  border-color: var(--forest-line);
+  box-shadow: var(--forest-shadow);
+}
+.class-score-button,
+.class-score-complete {
+  color: var(--forest-moss-deep);
+  border-color: var(--forest-line);
+  background: var(--forest-sage-pale);
+}
+.class-score-button:hover:not(:disabled),
+.class-score-button[aria-pressed="true"] {
+  color: white;
+  background: var(--forest-moss);
+}
+
 .forest-shared-panel {
   padding: 1.05rem;
   border: 1px solid var(--forest-line);

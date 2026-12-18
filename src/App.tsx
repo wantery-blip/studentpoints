@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, createContext, useContext } from 'react';
 import { createPortal } from 'react-dom';
+import ClassScorePage from './ClassScorePage';
+import ClassBoardView from './ClassBoardView';
 import { addScore, formatClassScore, taiwanDateKey, toTenths, fromTenths } from './classScoreMath';
 import { ScoreImportModal } from './ScoreImportModal';
 import { commitScoreChunk, scoreBatchChunks, undoScoreChunk, type ScoreEntry, type ScoreUndoItem } from './scoreBatches';
@@ -660,6 +662,18 @@ export default function App() {
     // 確實從 Firebase 登出，不能只清除前端的教師 ID。
     await signOut(auth);
   }, []);
+
+  const boardParams = new URLSearchParams(window.location.search);
+  if (boardParams.get('view') === 'class-board') {
+    const classId = boardParams.get('classId') || '';
+    if (!authReady) return <p role="status" className="p-8 text-center">正在恢復登入狀態…</p>;
+    if (!isLoggedIn || !/^[\w-]{1,128}$/.test(classId)) return <p className="p-8 text-center">請先登入教師帳戶，並從全班頁開啟投影。</p>;
+    return <div className="forest-app min-h-screen font-sans" data-website-style={websiteStyle} style={websiteStyle === 'magic' ? magicThemeCssVars : undefined}>
+      <div className="forest-dashboard min-h-screen" style={{ '--teacher-forest-background': `url("${teacherDashboardBackgroundUrl}")` } as React.CSSProperties}>
+        <ClassBoardView db={db} namespace={appId} classId={classId} />
+      </div>
+    </div>;
+  }
 
   // 連線載入畫面
   if (!authReady) {
@@ -2573,15 +2587,16 @@ function Dashboard({ user, teacherId, onLogout }) {
         </div>
         
         {/* 右側操作按鈕區 */}
-        <div className="flex flex-nowrap shrink-0 gap-2 justify-end items-center">
+        <div className="flex flex-nowrap shrink-0 gap-2 justify-end items-center whitespace-nowrap">
           {selectedClassId && (
             <>
-              <div className="forest-top-view-switcher flex shrink-0 p-1" aria-label="切換單人或小組管理">
+              <div className="forest-top-view-switcher flex shrink-0 p-1" role="group" aria-label="積分管理模式">
                 <button
                   onClick={() => setDashboardView('list')}
                   className={`flex items-center rounded-md p-2 text-sm font-bold transition ${dashboardView === 'list' ? 'bg-white shadow text-indigo-600' : 'text-slate-500 hover:text-slate-700'}`}
-                  title="單人"
-                  aria-label="單人積分管理"
+                  title="個人"
+                  aria-label="個人積分管理"
+                  aria-pressed={dashboardView === 'list'}
                 >
                   <User className="h-4 w-4" />
                 </button>
@@ -2590,8 +2605,14 @@ function Dashboard({ user, teacherId, onLogout }) {
                   className={`flex items-center rounded-md p-2 text-sm font-bold transition ${dashboardView === 'group' ? 'bg-white shadow text-indigo-600' : 'text-slate-500 hover:text-slate-700'}`}
                   title="小組"
                   aria-label="小組積分管理"
+                  aria-pressed={dashboardView === 'group'}
                 >
                   <Users className="h-4 w-4" />
+                </button>
+                <button title="全班" aria-label="全班積分管理" aria-pressed={dashboardView === 'class'}
+                  onClick={() => setDashboardView('class')}
+                  className={`flex items-center rounded-md p-2 transition ${dashboardView === 'class' ? 'bg-white shadow text-indigo-600' : 'text-slate-500 hover:text-slate-700'}`}>
+                  <School className="h-4 w-4" />
                 </button>
               </div>
               <button onClick={() => setShowBatchActionModal(true)} className="flex items-center gap-2 bg-pink-600 text-white px-3 py-2 rounded-lg hover:bg-pink-700 transition shadow-md text-sm font-medium">
@@ -2650,6 +2671,9 @@ function Dashboard({ user, teacherId, onLogout }) {
             <PlusCircle className="w-5 h-5" /> 建立第一個班級
           </button>
         </div>
+      ) : dashboardView === 'class' ? (
+        <ClassScorePage key={selectedClassId} db={db} namespace={appId} classId={selectedClassId}
+          students={students} normalizeSeat={normalizeSeatNumber} />
       ) : (
         <>
           <div className="forest-workspace animate-fade-in-up">

@@ -54,7 +54,7 @@ export function createClassScoreStore(db: Firestore, namespace: string, classId:
           tx.get(doc(refs.attendance, date)), ...items.map(item => tx.get(doc(refs.templates, item.itemId)))
         ]);
         if (!room.exists()) throw new Error('找不到班級');
-        const state = (stateSnap.data() as ClassScoreState | undefined) ?? defaultState;
+        const state = { ...defaultState, ...stateSnap.data() } as ClassScoreState;
         const day: ClassScoreDay = (daySnap.data() as ClassScoreDay | undefined) ?? { classId, date, items: [] };
         const attendance = attendanceSnap.data() as ClassScoreAttendance | undefined;
         const absent = new Set(operation.ignoreAbsences ? [] : attendance?.absentStudentIds);
