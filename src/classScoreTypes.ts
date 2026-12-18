@@ -1,8 +1,19 @@
+export type ClassScoreAutoSchedule = {
+  enabled: boolean;
+  paused: boolean;
+  time: string;
+  weekdaysOnly: boolean;
+  pauseStart?: string;
+  pauseEnd?: string;
+  excludedDates: string[];
+};
+
 /** Stored separately from student points. Scores are readable numbers; the multiplier uses tenths. */
 export type ClassScoreState = {
   classId: string;
   total: number;
   multiplierTenths: number;
+  autoSchedule?: ClassScoreAutoSchedule;
 };
 
 export type RoutineItem = {
@@ -14,6 +25,7 @@ export type RoutineItem = {
   order: number;
   scope: 'daily' | 'today';
   effectiveDate?: string;
+  autoCommit?: boolean;
 };
 
 export type ClassScoreDay = {

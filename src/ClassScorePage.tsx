@@ -2,15 +2,30 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { doc, onSnapshot, setDoc, writeBatch, type Firestore } from 'firebase/firestore';
 import { classScoreRefs, createClassScoreStore } from './classScoreStore';
 import { addScore, formatClassScore, MULTIPLIER_HINT, parseAbsentSeats, parseMultiplier, taiwanDateKey } from './classScoreMath';
+import {
+  evaluateAutoSchedule,
+  isValidTimeKey,
+  normalizeAutoSchedule,
+  parseExcludedDates,
+  selectAutoCommitItems
+} from './classScoreAuto';
 import { buildClassScoreBatchPayload, buildClassScoreSnapshotData } from './classScoreBackup';
-import type { ClassScoreAttendance, ClassScoreBatch, ClassScoreDay, ClassScoreState, RoutineItem } from './classScoreTypes';
+import type {
+  ClassScoreAttendance,
+  ClassScoreAutoSchedule,
+  ClassScoreBatch,
+  ClassScoreDay,
+  ClassScoreState,
+  RoutineItem
+} from './classScoreTypes';
 
 const signed = (value: number) => (value > 0 ? '+' : '') + formatClassScore(value);
 const card = 'class-score-card rounded-xl border p-4 sm:p-5';
 const button = 'class-score-button rounded-lg border px-3 py-2 text-sm font-bold disabled:opacity-40';
 const input = 'w-full rounded-lg border bg-white px-3 py-2 text-slate-800';
 const options = ['0', '0.1', '0.2', '0.5', '1', '1.5', '2'];
-const emptyItem = { title: '', defaultDelta: 1, defaultSelected: false, enabled: true, scope: 'daily' as const };
+const emptyItem = { title: '', defaultDelta: 1, defaultSelected: false, enabled: true, scope: 'daily' as const, autoCommit: true };
+type AutoDraft = ClassScoreAutoSchedule & { excludedText: string };
 type Student = { id: string; studentNumber?: string; classId: string; active?: boolean; status?: string; joinedDate?: string };
 type Props = {
   db: Firestore;
@@ -39,6 +54,7 @@ export default function ClassScorePage({ db, namespace, classId, students, norma
   const [tab, setTab] = useState<number | null>(null);
   const [draft, setDraft] = useState<Omit<RoutineItem, 'id' | 'order'> & { id?: string }>({ ...emptyItem });
   const [multiplierInput, setMultiplierInput] = useState<string>();
+  const [autoDraft, setAutoDraft] = useState<AutoDraft>();
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const [error, setError] = useState('');
@@ -57,6 +73,7 @@ export default function ClassScorePage({ db, namespace, classId, students, norma
     setTarget('');
     setAbsenceInput(undefined);
     setIgnoreAbsences(false);
+    setAutoDraft(undefined);
     const seen = new Set<string>();
     const mark = (key: string) => { seen.add(key); setReady(seen.size); };
     const fail = (failure: Error) => setLoadError(failure.message);
@@ -216,6 +233,7 @@ export default function ClassScorePage({ db, namespace, classId, students, norma
         id: ref.id,
         title: draft.title.trim(),
         order,
+        autoCommit: draft.scope === 'daily' ? draft.autoCommit !== false : false,
         effectiveDate: draft.scope === 'today' ? draft.effectiveDate || date : ''
       };
       await setDoc(ref, savedTemplate);
@@ -236,6 +254,66 @@ export default function ClassScorePage({ db, namespace, classId, students, norma
       });
     });
   };
+  const savedAutoSchedule = normalizeAutoSchedule(state?.autoSchedule);
+  const currentAuto: AutoDraft = autoDraft ?? {
+    ...savedAutoSchedule,
+    excludedText: savedAutoSchedule.excludedDates.join(', ')
+  };
+  const updateAutoDraft = (patch: Partial<AutoDraft>) => setAutoDraft({ ...currentAuto, ...patch });
+  const parsedExcluded = parseExcludedDates(currentAuto.excludedText);
+  const invalidPauseRange = Boolean(
+    currentAuto.pauseStart && currentAuto.pauseEnd && currentAuto.pauseStart > currentAuto.pauseEnd
+  );
+  const previewSchedule: ClassScoreAutoSchedule = {
+    enabled: currentAuto.enabled,
+    paused: currentAuto.paused,
+    time: isValidTimeKey(currentAuto.time) ? currentAuto.time : savedAutoSchedule.time,
+    weekdaysOnly: currentAuto.weekdaysOnly,
+    pauseStart: currentAuto.pauseStart || '',
+    pauseEnd: currentAuto.pauseEnd || '',
+    excludedDates: parsedExcluded.dates
+  };
+  const autoEval = evaluateAutoSchedule(previewSchedule);
+  const autoCandidates = selectAutoCommitItems(templates, day, date);
+  const saveAutoSchedule = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!isValidTimeKey(currentAuto.time)) {
+      setError('請輸入有效的觸發時間（HH:MM）');
+      return;
+    }
+    if (invalidPauseRange) {
+      setError('暫停區間開始日期不可晚於結束日期');
+      return;
+    }
+    if (parsedExcluded.invalid.length > 0) {
+      setError(`排除日期格式有誤（請使用 YYYY-MM-DD）：${parsedExcluded.invalid.join('、')}`);
+      return;
+    }
+    const nextSchedule: ClassScoreAutoSchedule = {
+      enabled: currentAuto.enabled,
+      paused: currentAuto.paused,
+      time: currentAuto.time.trim(),
+      weekdaysOnly: currentAuto.weekdaysOnly,
+      pauseStart: currentAuto.pauseStart || '',
+      pauseEnd: currentAuto.pauseEnd || '',
+      excludedDates: parsedExcluded.dates
+    };
+    void run(async () => {
+      await setDoc(refs.state, { classId, autoSchedule: nextSchedule }, { merge: true });
+      setAutoDraft(undefined);
+      emitBackup({
+        action: 'class_score_snapshot',
+        classScore: buildClassScoreSnapshotData({
+          date,
+          state: { ...state, autoSchedule: nextSchedule },
+          templates,
+          day,
+          attendance,
+          students
+        })
+      });
+    });
+  };
   return <div className="class-score-page grid gap-4 lg:grid-cols-12">
     {loadError && <p role="alert" className="class-score-alert rounded-xl border px-4 py-3 text-sm font-bold lg:col-span-12">無法載入全班資料。{loadError}</p>}
     {error && tab === null && <p role="alert" className="class-score-alert rounded-xl border px-4 py-3 text-sm font-bold lg:col-span-12">{error}</p>}
@@ -248,7 +326,7 @@ export default function ClassScorePage({ db, namespace, classId, students, norma
             <a className={button} target="_blank" rel="noopener" href={`?view=class-board&classId=${encodeURIComponent(classId)}`}>開啟投影頁</a>
           </div>
         </div>
-        <p className="mt-3 text-sm">今日異動 {signed(todayDelta)} ・ 固定進度 {completed}/{today.length} ・ 倍率 N {multiplier}</p>
+        <p className="mt-3 text-sm">今日異動 {signed(todayDelta)} ・ 固定進度 {completed}/{today.length} ・ 倍率 N {multiplier}{savedAutoSchedule.enabled ? ` ・ 自動 ${savedAutoSchedule.time}${savedAutoSchedule.paused ? '（已暫停）' : ''}` : ''}</p>
       </section>
       <section className={card}>
         <h2 className="mb-3 text-lg font-bold">今日打卡項目</h2>
@@ -299,12 +377,12 @@ export default function ClassScorePage({ db, namespace, classId, students, norma
     {tab !== null && <div className="forest-modal-overlay fixed inset-0 z-[110] flex items-center justify-center bg-black/50 p-3">
       <section role="dialog" aria-modal="true" aria-label="全班計分管理" className="forest-modal class-score-card max-h-[90dvh] w-full max-w-2xl overflow-auto rounded-xl border p-4">
         <div className="mb-3 flex items-center justify-between"><h2 className="text-lg font-bold">全班計分管理</h2><button className={button} disabled={busy} aria-label="關閉管理" onClick={() => setTab(null)}>×</button></div>
-        <div className="mb-3 flex flex-wrap gap-2">{['打卡項目', '連動倍率 N', '異動紀錄'].map((label, index) =>
+        <div className="mb-3 flex flex-wrap gap-2">{['打卡項目', '連動倍率 N', '自動加分', '異動紀錄'].map((label, index) =>
           <button key={label} className={button} aria-pressed={tab === index} onClick={() => setTab(index)}>{label}</button>)}</div>
         {error && <p role="alert" className="class-score-alert mb-3 rounded-lg border px-3 py-2 text-sm font-bold">{error}</p>}
         {tab === 0 && <div className="space-y-3">
           {templates.map((item, index) => <div key={item.id} className="flex flex-wrap items-center gap-2 border-b border-[var(--forest-line)] py-2">
-            <span className="mr-auto">{item.title} {signed(item.defaultDelta)} ・ {item.enabled ? '啟用' : '停用'}</span>
+            <span className="mr-auto">{item.title} {signed(item.defaultDelta)} ・ {item.enabled ? '啟用' : '停用'}{item.scope === 'daily' && item.autoCommit === false ? ' ・ 僅手動' : ''}</span>
             <button className={button} onClick={() => setDraft(item)}>編輯</button>
             <button className={button} disabled={busy || index === 0} onClick={() => void run(async () => {
               const reordered = [...templates];
@@ -345,6 +423,9 @@ export default function ClassScorePage({ db, namespace, classId, students, norma
             <label className="block">預設分數<input required type="number" step="1" className={input} value={draft.defaultDelta} onChange={event => setDraft({ ...draft, defaultDelta: Number(event.target.value) })} /></label>
             <label className="block">適用日期<select className={input} value={draft.scope} onChange={event => setDraft({ ...draft, scope: event.target.value as RoutineItem['scope'], effectiveDate: date })}><option value="daily">每日固定</option><option value="today">僅今日有效</option></select></label>
             <label className="flex gap-2"><input type="checkbox" checked={draft.defaultSelected} onChange={event => setDraft({ ...draft, defaultSelected: event.target.checked })} />預設勾選</label>
+            {draft.scope === 'daily' && (
+              <label className="flex gap-2"><input type="checkbox" checked={draft.autoCommit !== false} onChange={event => setDraft({ ...draft, autoCommit: event.target.checked })} />參與自動加分（啟用自動加分時於登入自動入帳）</label>
+            )}
             <button className={button} disabled={busy || !draft.title.trim() || !integer(draft.defaultDelta)}>{draft.id ? '儲存項目' : '新增項目'}</button>
             {draft.id && <button type="button" className={button} onClick={() => setDraft({ ...emptyItem })}>取消編輯</button>}
           </form>
@@ -355,11 +436,52 @@ export default function ClassScorePage({ db, namespace, classId, students, norma
           <p className="text-sm">{MULTIPLIER_HINT}</p>
           <button className={button} disabled={busy} onClick={() => setMultiplier(multiplierInput ?? String(multiplier))}>儲存倍率</button>
         </div>}
-        {tab === 2 && <div className="space-y-2">
+        {tab === 2 && <form className="space-y-3" onSubmit={saveAutoSchedule}>
+          <p className="text-sm">於設定時間（台灣時間）後登入系統時，自動替「每日固定」項目入帳；同日僅執行一次。</p>
+          <label className="flex items-center gap-2 font-bold">
+            <input type="checkbox" checked={currentAuto.enabled} onChange={event => updateAutoDraft({ enabled: event.target.checked })} />
+            啟用自動加分（預設 08:00、週一～週五）
+          </label>
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={currentAuto.paused} onChange={event => updateAutoDraft({ paused: event.target.checked })} />
+            暫停自動加分（遇連假或臨時停課可一鍵暫停）
+          </label>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block">每日觸發時間（台灣時間）
+              <input type="time" className={input} value={currentAuto.time} onChange={event => updateAutoDraft({ time: event.target.value })} />
+            </label>
+            <label className="flex items-center gap-2 pt-5">
+              <input type="checkbox" checked={currentAuto.weekdaysOnly} onChange={event => updateAutoDraft({ weekdaysOnly: event.target.checked })} />
+              僅限週一～週五（略過週六、日）
+            </label>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block">暫停開始日（選填，如寒暑假）
+              <input type="date" className={input} value={currentAuto.pauseStart || ''} onChange={event => updateAutoDraft({ pauseStart: event.target.value })} />
+            </label>
+            <label className="block">暫停結束日（選填）
+              <input type="date" className={input} value={currentAuto.pauseEnd || ''} onChange={event => updateAutoDraft({ pauseEnd: event.target.value })} />
+            </label>
+          </div>
+          <label className="block">排除日期（選填，國定假日或補假，以逗號或換行分隔）
+            <textarea rows={2} className={input} placeholder="例：2027-01-01, 2027-02-28" value={currentAuto.excludedText} onChange={event => updateAutoDraft({ excludedText: event.target.value })} />
+          </label>
+          {invalidPauseRange && <p role="alert" className="class-score-alert rounded-lg border px-3 py-2 text-sm font-bold">暫停開始日期不可晚於結束日期。</p>}
+          {!!parsedExcluded.invalid.length && <p role="alert" className="class-score-alert rounded-lg border px-3 py-2 text-sm font-bold">排除日期格式有誤（請用 YYYY-MM-DD）：{parsedExcluded.invalid.join('、')}</p>}
+          {currentAuto.enabled && multiplier === 0 && (
+            <p role="alert" className="class-score-alert rounded-lg border px-3 py-2 text-sm font-bold">提醒：目前連動倍率 N 為 0，自動入帳只會加全班總分，不會加到個人分數。</p>
+          )}
+          <div className="rounded-lg border border-[var(--forest-line)] p-3 text-sm space-y-1">
+            <p><strong>今日排程狀態</strong>（{autoEval.date} {autoEval.time}）：{autoEval.reason}</p>
+            <p><strong>待自動項目</strong>：{autoCandidates.length ? `${autoCandidates.map(item => `${item.title} (${signed(item.defaultDelta)})`).join('、')} ・ 合計 ${signed(autoCandidates.reduce((sum, item) => sum + item.defaultDelta, 0))}` : '目前無待入帳的自動項目'}</p>
+          </div>
+          <button type="submit" className={button} disabled={busy || invalidPauseRange || parsedExcluded.invalid.length > 0 || !isValidTimeKey(currentAuto.time)}>儲存自動設定</button>
+        </form>}
+        {tab === 3 && <div className="space-y-2">
           <p className="text-sm">請用復原修正誤操作。</p>
           {!batches.length && <p>目前沒有異動紀錄。</p>}
           {batches.map(batch => <article key={batch.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--forest-line)] p-3">
-            <div><p>{batch.time ? new Date(batch.time).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei' }) : batch.date} ・ {batch.kind === 'routine_commit' ? '打卡入帳' : '臨時加減'}</p>
+            <div><p>{batch.time ? new Date(batch.time).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei' }) : batch.date} ・ {batch.id.startsWith('auto_') ? '自動打卡入帳' : batch.kind === 'routine_commit' ? '打卡入帳' : '臨時加減'}</p>
               <p>{batch.routineItems.map(item => item.title).join('、')} {signed(batch.classDelta)} ・ N {batch.multiplierTenths / 10} ・ {batch.appliedCount} 人{batch.excludedSeats?.length ? ` ・ 排除 ${batch.excludedSeats.join('、')}` : ''}</p></div>
             <button className={button} disabled={busy || batch.reverted} onClick={() => {
               if (!window.confirm('確定復原這筆全班異動？')) return;

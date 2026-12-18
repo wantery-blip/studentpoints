@@ -9,7 +9,8 @@
 - 第二階段已加入全班交易、批次復原、十分位寫入、`joinedDate` 與 Firestore 規則。新增學生可相容舊規則並保留 `createdAt`，正式開啟全班計分前須發布新版規則。
 - 教師操作頁與同瀏覽器教師登入的投影路由已接上。本機 Chrome 搭配 Firebase 模擬器驗證了 1280px 導覽單列，以及投影頁只呈現班級總分和進度。
 - Google 試算表備份已完成擴充：`apps-script/Code.gs`（於右側獨立欄位寫入全班總分、倍率 N、固定項目模板、每日進度、缺席學生 ID／座號及全班異動批次與復原紀錄，不影響既有 A:R 欄位）、`src/classScoreBackup.ts`（資料組裝與非阻塞讀取）、前端非阻塞同步與 `tests/apps-script-backup.test.mjs` 單元測試均已實作並通過（需將新版 `apps-script/Code.gs` 重新部署至 Google Apps Script 才會生效）。
-- 跨主題畫面與投影頁驗收已完成：已強化投影頁標題、未完成標籤與警示訊息跨主題對比（`src/index.css`、`src/ClassBoardView.tsx`、`src/ClassScorePage.tsx`），並修正 `bakery` 主題 1280px 頂欄水平溢位（`src/bakery-theme.css`、`src/index.css`）。瀏覽器實測已驗證森林／烘焙／魔法／海洋／太空 5 套主題、1280×800 頂欄單列無捲軸、375×812 手機單欄堆疊及投影頁隱私邊界；僅剩正式上線前於 Firebase Console 手動發布新版 `firestore.rules`（及重新部署新版 `apps-script/Code.gs`）。
+- 跨主題畫面與投影頁驗收已完成：已強化投影頁標題、未完成標籤與警示訊息跨主題對比（`src/index.css`、`src/ClassBoardView.tsx`、`src/ClassScorePage.tsx`），並修正 `bakery` 主題 1280px 頂欄水平溢位（`src/bakery-theme.css`、`src/index.css`）。瀏覽器實測已驗證森林／烘焙／魔法／海洋／太空 5 套主題、1280×800 頂欄單列無捲軸、375×812 手機單欄堆疊及投影頁隱私邊界；並已完成新版 `apps-script/Code.gs` 部署與 `firestore.rules` 發布。
+- 已新增純前端自動入帳（方案 1：`src/classScoreAuto.ts`、`src/classScoreTypes.ts`、`src/App.tsx`、`src/ClassScorePage.tsx`、`tests/class-score-auto.test.mjs`）：老師於設定時間（預設 `08:00`、僅週一～週五）後登入即可自動入帳參與自動的每日固定項目（同日僅入帳一次），並支援暫停開關、暫停日期區間（寒暑假）、排除日期（國定假日）與異動紀錄復原。
 - 教室 EXE 的原始碼、建置腳本和相關後端程式已存入 GitHub，EXE 執行檔保留在原電腦。重新部署前仍應核對正式 Cloud Run 的版本與設定。
 - 本文件與基礎運算檔案不包含帳密、權杖或 `.env`。在另一台電腦先執行 `git pull --ff-only origin main`，再閱讀本文件、`STYLE_ASSETS.md` 和目前程式碼。
 

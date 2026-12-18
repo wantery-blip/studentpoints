@@ -3,7 +3,10 @@ import { createPortal } from 'react-dom';
 import ClassScorePage from './ClassScorePage';
 import ClassBoardView from './ClassBoardView';
 import { addScore, formatClassScore, taiwanDateKey, toTenths, fromTenths } from './classScoreMath';
-import { readClassScoreBackupSnapshot } from './classScoreBackup';
+import { buildClassScoreBatchPayload, buildClassScoreSnapshotData, readClassScoreBackupSnapshot } from './classScoreBackup';
+import { autoBatchIdForDate, evaluateAutoSchedule, normalizeAutoSchedule, selectAutoCommitItems } from './classScoreAuto';
+import { classScoreRefs, createClassScoreStore } from './classScoreStore';
+import type { ClassScoreAttendance, ClassScoreDay, ClassScoreState, RoutineItem } from './classScoreTypes';
 import { ScoreImportModal } from './ScoreImportModal';
 import { commitScoreChunk, scoreBatchChunks, undoScoreChunk, type ScoreEntry, type ScoreUndoItem } from './scoreBatches';
 import { BulkStudentCodes } from './BulkStudentCodes';
@@ -1121,6 +1124,7 @@ function Dashboard({ user, teacherId, onLogout }) {
   const [classes, setClasses] = useState([]);
   const [selectedClassId, setSelectedClassId] = useState(() => readLocal(`last_selected_class_${teacherId}`));
   const [students, setStudents] = useState([]);
+  const [studentsLoadedClassId, setStudentsLoadedClassId] = useState('');
   const [groupPoints, setGroupPoints] = useState({});
   const [presets, setPresets] = useState([]);
   const migratedPerformanceStudentIdsRef = useRef(new Set<string>());
@@ -1245,6 +1249,12 @@ function Dashboard({ user, teacherId, onLogout }) {
     } : null
   };
 
+  const autoCommitStudentsRef = useRef<any[]>([]);
+  autoCommitStudentsRef.current = students;
+  const autoCommitBackupRef = useRef(sendClassScoreBackup);
+  autoCommitBackupRef.current = sendClassScoreBackup;
+  const autoCommitGuardRef = useRef(new Set<string>());
+
   // 1. 讀取教師帳號設定 (信箱、GAS 備份網址)
   useEffect(() => {
     if (!user || !teacherId) return;
@@ -1292,22 +1302,136 @@ function Dashboard({ user, teacherId, onLogout }) {
   useEffect(() => {
     if (!user || !selectedClassId) { 
       setStudents([]); 
+      setStudentsLoadedClassId('');
       return; 
     }
     const studentById = new Map();
     setStudents([]);
+    setStudentsLoadedClassId('');
     const classStudentsQuery = query(
       collection(db, 'artifacts', appId, 'public', 'data', 'student_points'),
       where('classId', '==', selectedClassId)
     );
     const unsubscribe = onSnapshot(classStudentsQuery, (snapshot) => {
       setStudents(applyStudentChanges(studentById, snapshot));
+      setStudentsLoadedClassId(selectedClassId);
     }, (err) => {
       console.error('讀取班級學生失敗', err);
       notify('學生資料載入失敗', 'error');
     });
     return () => unsubscribe();
   }, [user, selectedClassId, notify]);
+
+  // 3b. 登入且達到設定時間後，自動入帳「每日固定」全班計分項目（同日僅入帳一次）。
+  useEffect(() => {
+    if (!user || !teacherId || !selectedClassId || studentsLoadedClassId !== selectedClassId) return;
+    let cancelled = false;
+
+    const checkAutoCommit = async () => {
+      let guardKey = '';
+      try {
+        const refs = classScoreRefs(db, appId, selectedClassId);
+        const stateSnap = await getDoc(refs.state);
+        if (cancelled || !stateSnap.exists()) return;
+        const stateData = stateSnap.data() as Partial<ClassScoreState> | undefined;
+        if (!stateData?.autoSchedule?.enabled) return;
+
+        const schedule = normalizeAutoSchedule(stateData.autoSchedule);
+        const evalResult = evaluateAutoSchedule(schedule);
+        if (!evalResult.shouldRun) return;
+
+        guardKey = `${selectedClassId}:${evalResult.date}`;
+        if (autoCommitGuardRef.current.has(guardKey)) return;
+        autoCommitGuardRef.current.add(guardKey);
+
+        const batchId = autoBatchIdForDate(evalResult.date);
+        const existingBatchSnap = await getDoc(doc(refs.batches, batchId));
+        if (cancelled || existingBatchSnap.exists()) return;
+
+        const [daySnap, templatesSnap, attendanceSnap] = await Promise.all([
+          getDoc(doc(refs.days, evalResult.date)),
+          getDocs(refs.templates),
+          getDoc(doc(refs.attendance, evalResult.date))
+        ]);
+        if (cancelled) {
+          autoCommitGuardRef.current.delete(guardKey);
+          return;
+        }
+
+        const templates = templatesSnap.docs.map(item => ({ ...item.data(), id: item.id }) as RoutineItem);
+        const day = daySnap.data() as ClassScoreDay | undefined;
+        const attendance = attendanceSnap.data() as ClassScoreAttendance | undefined;
+        const autoItems = selectAutoCommitItems(templates, day, evalResult.date);
+        if (autoItems.length === 0) {
+          autoCommitGuardRef.current.delete(guardKey);
+          return;
+        }
+
+        const currentStudents = autoCommitStudentsRef.current || [];
+        const roster = currentStudents.filter(
+          (student: any) =>
+            student.classId === selectedClassId &&
+            student.active !== false &&
+            !['inactive', 'transferred'].includes(student.status || '') &&
+            (!student.joinedDate || student.joinedDate <= evalResult.date)
+        );
+
+        const store = createClassScoreStore(db, appId, selectedClassId);
+        const batch = await store.post({
+          batchId,
+          date: evalResult.date,
+          kind: 'routine_commit',
+          items: autoItems.map(item => ({ itemId: item.id, delta: item.defaultDelta })),
+          studentIds: roster.map((student: any) => student.id),
+          ignoreAbsences: false
+        });
+        if (cancelled) return;
+
+        const deltaLabel = `${batch.classDelta > 0 ? '+' : ''}${batch.classDelta}`;
+        notify(`已自動入帳今日全班項目（${deltaLabel}，連動 ${batch.appliedCount} 人）`, 'success');
+
+        const baseItems = day?.date === evalResult.date ? day.items.map(row => ({ ...row })) : [];
+        const byId = new Map(baseItems.map(row => [row.itemId, row]));
+        for (const item of batch.routineItems) {
+          const existing = byId.get(item.itemId) ?? {
+            itemId: item.itemId,
+            title: item.title,
+            committed: false,
+            committedDelta: 0,
+            adjustmentDelta: 0
+          };
+          existing.committed = true;
+          existing.committedDelta = item.delta;
+          byId.set(item.itemId, existing);
+        }
+        autoCommitBackupRef.current(buildClassScoreBatchPayload({
+          action: 'class_score_batch',
+          batch: { ...batch, batchId },
+          classScore: buildClassScoreSnapshotData({
+            date: evalResult.date,
+            state: {
+              ...stateData,
+              total: addScore(typeof stateData.total === 'number' ? stateData.total : 0, batch.classDelta)
+            },
+            templates,
+            day: { date: evalResult.date, items: [...byId.values()] },
+            attendance,
+            students: currentStudents
+          })
+        }));
+      } catch (err) {
+        console.error('全班自動入帳檢查失敗', err);
+        if (guardKey) autoCommitGuardRef.current.delete(guardKey);
+      }
+    };
+
+    void checkAutoCommit();
+    const timer = window.setInterval(() => { void checkAutoCommit(); }, 60 * 1000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [user, teacherId, selectedClassId, studentsLoadedClassId, notify]);
 
   // 舊版只有 points。教師首次開啟班級時，以當下 points 建立累積表現的起點；
   // 使用 transaction 可避免同步加扣分時寫入過時的基準值。
