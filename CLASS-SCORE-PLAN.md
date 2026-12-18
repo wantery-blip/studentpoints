@@ -7,7 +7,7 @@
 - 已新增 `src/classScoreMath.ts`，包含倍率解析、十分位運算、台灣日期與缺席座號解析。
 - 已新增 `tests/class-score-math.test.mjs`，上述基礎測試曾在 Node 26 執行通過。尚未執行此功能的 Firestore 整合、畫面及完整驗收。
 - 教師操作頁、投影頁、Firestore 資料與權限、入帳與復原、備份均尚未實作。
-- 本機另有未提交的教室 EXE 與後端相關修改，包含 `server/classroom.mjs`、`server/firebase-store.mjs`、`server/start.mjs`、`server/student-api.mjs`、`src/App.tsx`、`server/growth-stages.mjs`、`server/tb301-*`、`server/start-classroom-exe.mjs`、`scripts/build-tb301.mjs`、`tests/tb301-access.test.mjs`。**這些變更尚未存入 GitHub**。接手時先核對正式 Cloud Run 與原始碼，保留既有修改，勿用 GitHub 的舊版後端直接覆蓋正式服務。
+- 教室 EXE 的原始碼、建置腳本和相關後端程式已存入 GitHub，EXE 執行檔保留在原電腦。重新部署前仍應核對正式 Cloud Run 的版本與設定。
 - 本文件與基礎運算檔案不包含帳密、權杖或 `.env`。在另一台電腦先執行 `git pull --ff-only origin main`，再閱讀本文件、`STYLE_ASSETS.md` 和目前程式碼。
 
 ## 核心範圍

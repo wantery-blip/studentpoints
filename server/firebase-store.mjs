@@ -4,8 +4,21 @@ export function firebaseStore(db, namespace) {
   const data = db.doc(`artifacts/${namespace}/public/data`);
   const inClass = (collection, classId) => data.collection(collection).where('classId', '==', classId);
   const credentialRef = id => data.collection('student_lookup_credentials').doc(id);
+  function readStandings(classId, expectedCode) {
+    return db.runTransaction(async tx => {
+      const room = (await tx.get(data.collection('classes').doc(classId))).data();
+      if (!room || (expectedCode && room.classCode !== expectedCode)) return null;
+      const students = await tx.get(inClass('student_points', classId));
+      const groups = await tx.get(inClass('group_points', classId));
+      return {
+        rows: classStandings(room, students.docs.map(row => ({ ...row.data(), id: row.id })), groups.docs.map(row => row.data())),
+        growthThresholds: room.growthThresholds
+      };
+    }, { readOnly: true });
+  }
   return {
     data,
+    classroomStandings: readStandings,
     async growthSettings(classId) {
       const room = (await data.collection('classes').doc(classId).get()).data();
       const thresholds = room?.growthThresholds;
@@ -115,13 +128,7 @@ export function firebaseStore(db, namespace) {
       return matches.length === 1 ? { id: matches[0].id, classId: index.classId } : null;
     },
     async standings(classId) {
-      return db.runTransaction(async tx => {
-        const room = await tx.get(data.collection('classes').doc(classId));
-        if (!room.exists) return [];
-        const students = await tx.get(inClass('student_points', classId));
-        const groups = await tx.get(inClass('group_points', classId));
-        return classStandings(room.data(), students.docs.map(row => ({ ...row.data(), id: row.id })), groups.docs.map(row => row.data()));
-      }, { readOnly: true });
+      return (await readStandings(classId))?.rows ?? [];
     },
     async limitLogin(studentId) {
       const now = Date.now();

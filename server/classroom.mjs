@@ -1,9 +1,7 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 
-const page = new URL('./classroom.html', import.meta.url);
-
-export function createClassroomServer(readStandings) {
+export function createClassroomServer(readStandings, readPage = () => readFile(new URL('./classroom.html', import.meta.url))) {
   return createServer(async (request, response) => {
     const host = request.headers.host || '';
     response.setHeader('Cache-Control', 'no-store');
@@ -15,7 +13,7 @@ export function createClassroomServer(readStandings) {
     if (request.method !== 'GET') return response.writeHead(405).end();
     try {
       if (request.url === '/') {
-        const html = await readFile(page);
+        const html = await readPage();
         return response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(html);
       }
       if (request.url === '/rankings') {

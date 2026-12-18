@@ -2,12 +2,16 @@ import { AccessError, invalidLogin, lookupDigest, newLookupCode, validLookupCode
 
 const invalidInput = () => new AccessError(400, '請檢查輸入資料。');
 
-export function studentApi({ store, lookup, verifyTeacherToken }) {
+export function studentApi({ store, lookup, verifyTeacherToken, classroomLookup }) {
   const routes = {
     login: (body) => lookup.login(body),
     standing: (_body, token) => lookup.standing(token),
     records: async (_body, token) => store.records(await lookup.authenticatedStudent(token)),
     rewards: async (_body, token) => store.rewardGuide((await lookup.authenticatedStudent(token)).classId),
+    classroom: (_body, token) => {
+      if (!classroomLookup) throw new AccessError(503, '教室查分尚未啟用。');
+      return classroomLookup(token);
+    },
     async bulk({ classId, students, mode }, token) {
       if (typeof classId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(classId) ||
         !['generate', 'reset'].includes(mode) || !Array.isArray(students) || !students.length || students.length > 100) throw invalidInput();

@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TB301 全班成長卡</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; color: #244232; font: 16px system-ui, sans-serif; background: radial-gradient(at 10% 0, #e4ead9, transparent 45%), #f5efdf }
+  main { max-width: 1440px; margin: auto; padding: clamp(12px, 3vw, 30px) }
+  header, section { border: 1px solid #d1dac2; border-radius: 18px; background: #f9f3e1; padding: 16px; margin-bottom: 16px }
+  header { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 20px }
+  h1, h2, p { margin: 0 }
+  h1 { font-size: 1.6rem }
+  h2 { font-size: 1.15rem; margin-bottom: 12px }
+  #status { margin-left: auto }
+  #rank, #cards { display: grid; list-style: none; margin: 0; padding: 0; gap: 10px }
+  #rank { grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)) }
+  #rank li { display: grid; gap: 2px; text-align: center; border: 1px solid #d6deca; border-radius: 12px; background: #fffaf0; padding: 8px }
+  .rank-score, .scores span:last-child { color: #286247 }
+  #cards { grid-template-columns: repeat(auto-fill, minmax(clamp(90px, 12vw, 140px), 1fr)) }
+  .card { position: relative; display: flex; flex-direction: column; align-items: center; min-width: 0; overflow: hidden; padding: 8px 4px 2px; border: 1px solid #b4c59e; border-radius: 16px; background: url('/images/leaves.png') top right / 28% auto no-repeat, url('/images/grass-left.png') bottom left / 26% auto no-repeat, url('/images/grass-right.png') bottom right / 26% auto no-repeat, linear-gradient(#fff9e8, #eee8cf) }
+  .seat { align-self: flex-start; margin-left: 4px; border-radius: 100px; background: #e7efe1; padding: 4px 8px; font-size: .8rem }
+  .name { max-width: 100%; overflow-wrap: anywhere; text-align: center; font-size: clamp(.95rem, 2vw, 1.2rem); font-weight: 700 }
+  .scores { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 6px; margin: 3px 0 0; font-size: .82rem; font-weight: 650; text-align: center }
+  .scores span:first-child { color: #8b4d04 }
+  .tree { display: block; width: 100%; aspect-ratio: 1; object-fit: contain; margin-top: auto }
+  .stage { font-size: .75rem; padding: 0 4px 4px; text-align: center }
+</style>
+<main>
+  <header><h1>🌱 TB301 全班成長卡</h1><p id="status" role="status">正在載入分數…</p></header>
+  <section aria-labelledby="honor"><h2 id="honor">累積表現榜</h2><ol id="rank"></ol></section>
+  <section aria-labelledby="roster"><h2 id="roster">全班學生卡</h2><div id="cards"></div></section>
+</main>
+<script>
+  const status = document.getElementById('status');
+  const rank = document.getElementById('rank');
+  const cards = document.getElementById('cards');
+  const number = new Intl.NumberFormat('zh-TW', { maximumFractionDigits: 2 });
+  const stageNames = [
+    '破土小捲芽', '雙葉小精靈', '四葉幸運苗', '展枝小樹苗', '陽光綠蔭樹', '藍鳥築巢樹',
+    '春櫻花語樹', '黃金豐收樹', '松鼠螢火樹', '金葉兔兔樹', '秘密基地樹', '藍晶星光樹',
+    '烈焰楓紅樹', '彩虹奇遇樹', '雪狐冬夢樹', '星空貓頭鷹', '光之秘境樹', '夢幻樹屋王國'
+  ];
+  function element(tag, text, className = '') {
+    const item = document.createElement(tag);
+    item.className = className;
+    item.textContent = text;
+    return item;
+  }
+  function renderCard(student) {
+    const card = element('article', '', 'card');
+    const scores = element('p', '', 'scores');
+    scores.append(element('span', '可用 ' + number.format(student.availablePoints)),
+      element('span', '累積 ' + number.format(student.performanceTotal)));
+    const tree = element('img', '', 'tree');
+    tree.src = '/images/stage-' + String(student.stage).padStart(2, '0') + '.png';
+    tree.alt = stageNames[student.stage - 1] || '';
+    card.append(element('span', (student.seat || '—') + ' 號', 'seat'),
+      element('p', student.name, 'name'), scores, tree,
+      element('p', '第 ' + student.stage + ' 階・' + tree.alt, 'stage'));
+    return card;
+  }
+  async function refresh() {
+    try {
+      const response = await fetch('/rankings', { cache: 'no-store' });
+      if (response.status === 401) throw new Error('授權已失效，請老師重新設定。');
+      if (!response.ok) throw new Error('無法更新分數，稍後會重新連線。');
+      const { students, demo } = await response.json();
+      const leaders = [...students].sort((a, b) => a.rank - b.rank).slice(0, 9);
+      rank.replaceChildren(...leaders.map(student => {
+        const item = element('li', '');
+        item.append(element('small', '第 ' + student.rank + ' 名'), element('strong', student.name),
+          element('span', number.format(student.performanceTotal), 'rank-score'));
+        return item;
+      }));
+      cards.replaceChildren(...students.map(renderCard));
+      status.textContent = demo ? '示範資料' : students.length ? '每 30 秒更新' : '目前沒有學生資料。';
+    } catch (error) {
+      status.textContent = error.message || '無法更新分數。';
+      rank.replaceChildren();
+      cards.replaceChildren();
+    } finally {
+      setTimeout(refresh, 30000);
+    }
+  }
+  refresh();
+</script>
+</html>
