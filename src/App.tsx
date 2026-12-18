@@ -2763,15 +2763,11 @@ function Dashboard({ user, teacherId, onLogout }) {
                 <span>多人加分</span>
               </button>
               <button type="button" onClick={() => setShowScoreImportModal(true)} className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-white px-3 py-2 text-sm font-medium text-emerald-800 hover:bg-emerald-50">
-                <Upload className="w-4 h-4" /> 匯入加扣分
+                <Upload className="w-4 h-4" /> 匯入分數
               </button>
               <button onClick={() => setShowStatsModal(true)} className="flex items-center gap-2 bg-emerald-600 text-white px-3 py-2 rounded-lg hover:bg-emerald-700 transition shadow-md text-sm font-medium">
                 <BarChart3 className="w-4 h-4" />
                 <span>統計</span>
-              </button>
-              <button onClick={openDrawCards} className="flex items-center gap-2 bg-amber-500 text-amber-950 px-3 py-2 rounded-lg hover:bg-amber-400 transition shadow-md text-sm font-bold" title="開啟抽獎卡（新分頁）">
-                <Award className="w-4 h-4" />
-                <span>抽獎卡</span>
               </button>
               <button onClick={beginStudentManagement} className="flex items-center gap-2 bg-indigo-600 text-white px-3 py-2 rounded-lg hover:bg-indigo-700 transition shadow-md text-sm font-medium">
                 <UserPlus className="w-4 h-4" />
@@ -2782,9 +2778,6 @@ function Dashboard({ user, teacherId, onLogout }) {
 
           <div className="w-px h-8 bg-slate-200 mx-1 hidden sm:block"></div>
           
-          {selectedClassId && <button onClick={() => handleCloudUpload(false)} className="flex items-center justify-center bg-white text-slate-600 p-2 rounded-lg hover:bg-slate-50 border border-slate-200 transition shadow-sm" title="備份上傳" aria-label="備份上傳">
-            {backupUrl ? <CloudUpload className="w-4 h-4" /> : <Mail className="w-4 h-4" />}
-          </button>}
           <button onClick={() => setShowSettingsModal(true)} className="flex items-center gap-2 bg-white text-slate-600 px-3 py-2 rounded-lg hover:bg-slate-50 border border-slate-200 transition shadow-sm text-sm" title="系統設定">
             <Settings className="w-4 h-4" />
           </button>
