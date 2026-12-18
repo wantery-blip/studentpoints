@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, createContext, useContext } from 'react';
 import { createPortal } from 'react-dom';
+import { addScore, formatClassScore, taiwanDateKey, toTenths, fromTenths } from './classScoreMath';
 import { ScoreImportModal } from './ScoreImportModal';
 import { commitScoreChunk, scoreBatchChunks, undoScoreChunk, type ScoreEntry, type ScoreUndoItem } from './scoreBatches';
 import { BulkStudentCodes } from './BulkStudentCodes';
@@ -275,7 +276,16 @@ const availablePointsFor = (student, groupPoints = {}, divisor = 1, includeInPer
 const performancePointsFor = (student, groupPoints = {}, divisor = 1, includeInPersonalTotal = true) =>
   performanceBasePointsFor(student) + groupContribution(student, groupPoints, divisor, includeInPersonalTotal);
 
-const formatPoints = (value) => Number.isInteger(value) ? String(value) : Number(value).toFixed(2).replace(/\.00$/, '');
+const formatPoints = (value) => formatClassScore(Number(value));
+const writeNewStudents = async (write: (fields: { joinedDate?: string }) => Promise<unknown>) => {
+  try {
+    await write({ joinedDate: taiwanDateKey() });
+  } catch (error: any) {
+    if (error?.code !== 'permission-denied') throw error;
+    // Older production rules still accept createdAt, which records the same enrollment event.
+    await write({});
+  }
+};
 const formatStudentCardPoints = (value) => {
   const rounded = Math.round(Number(value || 0) * 10) / 10;
   return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
@@ -1724,6 +1734,7 @@ function Dashboard({ user, teacherId, onLogout }) {
 
         try {
           for (let start = 0; start < records.length; start += MAX_BATCH_WRITES) {
+            await writeNewStudents(async joined => {
             const batch = writeBatch(db);
             records.slice(start, start + MAX_BATCH_WRITES).forEach(item => {
               const newDocRef = doc(collection(db, 'artifacts', appId, 'public', 'data', 'student_points'));
@@ -1733,12 +1744,14 @@ function Dashboard({ user, teacherId, onLogout }) {
                 gender: item.gender,
                 points: item.points,
                 performancePoints: item.points,
+                ...joined,
                 classId: selectedClassId,
                 createdAt: serverTimestamp(),
                 lastReason: '批次匯入'
               });
             });
             await batch.commit();
+            });
           }
           notify(`成功匯入 ${records.length} 筆學生資料！`, 'success');
         } catch (e) {
@@ -1755,16 +1768,17 @@ function Dashboard({ user, teacherId, onLogout }) {
     e.preventDefault();
     if (!newStudentName.trim() || !selectedClassId) return;
     try {
-      await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'student_points'), {
+      await writeNewStudents(joined => addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'student_points'), {
         name: newStudentName.trim(),
         studentNumber: newStudentNum.trim(),
         gender: newStudentGender,
         points: 0,
         performancePoints: 0,
+        ...joined,
         classId: selectedClassId,
         createdAt: serverTimestamp(),
         lastReason: '新建立'
-      });
+      }));
       setNewStudentName('');
       setNewStudentNum('');
       setNewStudentGender('');
@@ -1792,8 +1806,9 @@ function Dashboard({ user, teacherId, onLogout }) {
     try {
       // 大量名單拆成多個可安全提交的 batch，避免 500 筆上限造成整批失敗。
       for (let start = 0; start < validRows.length; start += MAX_BATCH_WRITES) {
-        const batch = writeBatch(db);
         const chunk = validRows.slice(start, start + MAX_BATCH_WRITES);
+        await writeNewStudents(async joined => {
+        const batch = writeBatch(db);
         chunk.forEach(({ name, studentNumber, gender }) => {
           const newRef = doc(collection(db, 'artifacts', appId, 'public', 'data', 'student_points'));
           batch.set(newRef, {
@@ -1802,12 +1817,14 @@ function Dashboard({ user, teacherId, onLogout }) {
             gender,
             points: 0,
             performancePoints: 0,
+            ...joined,
             classId: selectedClassId,
             createdAt: serverTimestamp(),
             lastReason: '新建立'
           });
         });
         await batch.commit();
+        });
         createdCount += chunk.length;
       }
       setBatchInput('');
@@ -1931,6 +1948,7 @@ function Dashboard({ user, teacherId, onLogout }) {
   };
 
   const updatePoints = useCallback(async (student, change, reason, isRedemption = false, adjustMode: 'both' | 'available' | 'performance' = 'both') => {
+    change = fromTenths(toTenths(change));
     if (!Number.isFinite(change) || change === 0 || (isRedemption && change > 0)) return false;
     try {
       const effectiveMode = isRedemption ? 'available' : adjustMode;
@@ -1970,8 +1988,8 @@ function Dashboard({ user, teacherId, onLogout }) {
           const totalAvailable = availablePointsFor(current, currentGroupPoints, settings.groupPointDivisor, includeGroup);
           if (totalAvailable + change < 0) throw new Error('INSUFFICIENT_POINTS');
         }
-        const nextPoints = effectiveMode === 'performance' ? availablePoints : availablePoints + change;
-        const nextPerformance = effectiveMode === 'available' ? performancePoints : performancePoints + change;
+        const nextPoints = effectiveMode === 'performance' ? availablePoints : addScore(availablePoints, change);
+        const nextPerformance = effectiveMode === 'available' ? performancePoints : addScore(performancePoints, change);
         transaction.update(studentRef, {
           points: nextPoints,
           performancePoints: nextPerformance,
@@ -2025,6 +2043,7 @@ function Dashboard({ user, teacherId, onLogout }) {
       if (!historySnap.exists()) throw new Error('ALREADY_REVERTED');
       if (!studentSnap.exists()) throw new Error('找不到學生資料');
       if (historySnap.data().type === DRAW_HISTORY_TYPE) throw new Error('抽卡扣點與獎卡紀錄必須一併保留');
+      if (historySnap.data().source === 'class_sync') throw new Error('請從全班異動紀錄復原');
       const current = studentSnap.data();
       const availablePoints = pointValue(current.points);
       const performancePoints = performanceBasePointsFor(current);
@@ -2032,8 +2051,8 @@ function Dashboard({ user, teacherId, onLogout }) {
       const onlyAvailable = entryType === '兌獎' || entryType === '僅調整可用分數';
       const onlyPerformance = entryType === '僅調整累積分數';
       transaction.update(studentRef, {
-        points: onlyPerformance ? availablePoints : availablePoints - change,
-        performancePoints: onlyAvailable ? performancePoints : performancePoints - change,
+        points: onlyPerformance ? availablePoints : addScore(availablePoints, -change),
+        performancePoints: onlyAvailable ? performancePoints : addScore(performancePoints, -change),
         lastReason: `撤銷：${entry.reason || entryType}`,
         lastUpdate: serverTimestamp()
       });
@@ -2147,11 +2166,12 @@ function Dashboard({ user, teacherId, onLogout }) {
     if (scoreBatchBusy.current) return false;
     const roster = new Set(students.map(student => student.id));
     const valid = entries
-      .filter(({ studentId, change }) => roster.has(studentId) && Number.isFinite(change) && change !== 0)
       .map(entry => ({
         ...entry,
+        change: fromTenths(toTenths(entry.change)),
         reason: entry.reason?.trim() || (entry.change > 0 ? '匯入加分' : '匯入扣分')
-      }));
+      }))
+      .filter(({ studentId, change }) => roster.has(studentId) && Number.isFinite(change) && change !== 0);
     if (!selectedClassId || !valid.length || historyType === DRAW_HISTORY_TYPE || historyType === '兌獎') {
       notify('沒有可執行的加扣分資料', 'error');
       return false;
@@ -5140,7 +5160,7 @@ function StudentRecordsView({
           ) : (
             <div className="space-y-2">
               {entries.map(entry => {
-                const canRevert = Boolean(onRevertEntry) && !['小組加扣分', '小組結算', DRAW_HISTORY_TYPE].includes(entry.type);
+                const canRevert = Boolean(onRevertEntry) && !['小組加扣分', '小組結算', '全班連動', DRAW_HISTORY_TYPE].includes(entry.type);
                 return (
                   <div key={entry.id} className="border border-slate-100 rounded-lg p-3 flex items-center gap-3">
                     <span className={`shrink-0 font-black text-lg ${entry.change >= 0 ? 'text-indigo-600' : 'text-red-500'}`}>

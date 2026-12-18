@@ -5,6 +5,8 @@ import test, { after, before, beforeEach } from 'node:test';
 import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing';
 import { collection, deleteDoc, doc, getDoc, getDocs, increment, query, runTransaction, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore';
 import { commitScoreChunk, scoreBatchChunks, undoScoreChunk } from '../src/scoreBatches.ts';
+import { classScoreRefs, createClassScoreStore } from '../src/classScoreStore.ts';
+import { taiwanDateKey } from '../src/classScoreMath.ts';
 
 const projectId = 'class-points-rules-test';
 const namespace = 'default-app-id';
@@ -49,6 +51,35 @@ before(async () => {
 });
 beforeEach(seed);
 after(async () => { await testEnv.cleanup(); });
+
+test('全班原子入帳排除缺席，依實扣分復原並保留固定項目狀態', async () => {
+  const db = teacherDb('teacher-a');
+  const refs = classScoreRefs(db, namespace, 'class-a');
+  const store = createClassScoreStore(db, namespace, 'class-a');
+  const date = taiwanDateKey();
+  const pupil = doc(refs.students, 'student-a');
+  const absent = doc(refs.students, 'class-score-absent');
+  await setDoc(absent, { name: '缺席', studentNumber: '07', gender: '', points: 4, performancePoints: 4, classId: 'class-a', joinedDate: date });
+  await setDoc(refs.state, { classId: 'class-a', total: 0, multiplierTenths: 5 });
+  await setDoc(doc(refs.attendance, date), { classId: 'class-a', date, absentStudentIds: [absent.id] });
+  await assertFails(getDoc(doc(classScoreRefs(studentDb('student-a'), namespace, 'class-a').attendance, date)));
+  await setDoc(doc(refs.templates, 'brush'), { title: '刷牙', enabled: true, scope: 'daily' });
+  const operation = { date, studentIds: [pupil.id, absent.id], items: [{ itemId: 'brush', delta: 1 }] };
+  await store.post({ ...operation, batchId: 'class-test-commit', kind: 'routine_commit' });
+  await store.post({ ...operation, batchId: 'class-test-commit', kind: 'routine_commit' });
+  await assert.rejects(store.post({ ...operation, batchId: 'class-test-duplicate', kind: 'routine_commit' }), /已入帳/);
+  await store.post({ ...operation, items: [{ itemId: 'brush', delta: -10 }], batchId: 'class-test-adjust', kind: 'routine_adjust' });
+  assert.equal((await getDoc(pupil)).data().points, 0);
+  assert.equal((await getDoc(absent)).data().points, 4);
+  await store.undo('class-test-adjust');
+  await store.undo('class-test-adjust');
+  assert.equal((await getDoc(pupil)).data().points, 3.5);
+  assert.equal((await getDoc(doc(refs.days, date))).data().items[0].committed, true);
+  await store.undo('class-test-commit');
+  assert.equal((await getDoc(pupil)).data().points, 3);
+  assert.equal((await getDoc(refs.state)).data().total, 0);
+  assert.equal((await getDoc(doc(refs.days, date))).data().items[0].committed, false);
+});
 
 test('所屬教師可用 increment 更新自己班級學生積分', async () => {
   const db = teacherDb('teacher-a');

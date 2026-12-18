@@ -1,4 +1,5 @@
-import { collection, doc, getDocsFromServer, increment, query, runTransaction, serverTimestamp, where, type Firestore } from 'firebase/firestore';
+import { collection, doc, getDocsFromServer, query, runTransaction, serverTimestamp, where, type Firestore } from 'firebase/firestore';
+import { addScore, fromTenths, toTenths } from './classScoreMath.ts';
 
 export type ScoreEntry = { studentId: string; change: number; reason?: string };
 export type ScoreUndoItem = { studentId: string; historyId: string; change: number };
@@ -37,10 +38,10 @@ export async function commitScoreChunk(
 ) {
   const studentDocs = collection(db, 'artifacts', appId, 'public', 'data', 'student_points');
   const historyDocs = collection(db, 'artifacts', appId, 'public', 'data', 'point_history');
-  const rows = chunk.map(entry => ({ ...entry, ref: doc(historyDocs) }));
+  const rows = chunk.map(entry => ({ ...entry, change: fromTenths(toTenths(entry.change)), ref: doc(historyDocs) }));
   const totals = new Map<string, { change: number; reason: string }>();
   for (const row of rows) {
-    totals.set(row.studentId, { change: (totals.get(row.studentId)?.change ?? 0) + row.change, reason: row.reason });
+    totals.set(row.studentId, { change: addScore(totals.get(row.studentId)?.change ?? 0, row.change), reason: row.reason });
   }
   return runTransaction(db, async tx => {
     const snapshots = await Promise.all([...totals.keys()].map(id => tx.get(doc(studentDocs, id))));
@@ -55,8 +56,8 @@ export async function commitScoreChunk(
         throw new Error('加總分數超出可用範圍');
       }
       tx.update(snapshot.ref, {
-        points: increment(total.change),
-        performancePoints: typeof performance === 'number' ? increment(total.change) : base + total.change,
+        points: addScore(base, total.change),
+        performancePoints: addScore(pointValue(performance ?? base), total.change),
         lastReason: total.reason,
         lastUpdate: serverTimestamp()
       });
@@ -91,14 +92,15 @@ export async function undoScoreChunk(
       const item = surviving[index];
       if (!entry || entry.classId !== classId || entry.eventId !== eventId || entry.studentId !== item.studentId ||
           entry.change !== item.change || entry.type === '兌點抽卡') throw new Error('加扣分歷程已變更');
-      totals.set(item.studentId, (totals.get(item.studentId) ?? 0) + item.change);
+      totals.set(item.studentId, addScore(totals.get(item.studentId) ?? 0, item.change));
     });
     const students = await Promise.all([...totals.keys()].map(id => tx.get(doc(studentDocs, id))));
     for (const snapshot of students) {
       if (snapshot.data()?.classId !== classId) throw new Error('學生已離開此班級');
       const change = -totals.get(snapshot.id);
       tx.update(snapshot.ref, {
-        points: increment(change), performancePoints: increment(change),
+        points: addScore(pointValue(snapshot.data().points), change),
+        performancePoints: addScore(pointValue(snapshot.data().performancePoints ?? snapshot.data().points), change),
         lastReason: '復原批次加扣分', lastUpdate: serverTimestamp()
       });
     }

@@ -19,6 +19,7 @@ export function parseMultiplier(input: string): number | null {
 
 export const toTenths = (value: number) => Math.round(value * 10);
 export const fromTenths = (value: number) => value / 10;
+export const addScore = (base: number, delta: number) => fromTenths(toTenths(base) + toTenths(delta));
 export function studentDeltaTenths(classDelta: number, multiplierTenths: number): number {
   if (!Number.isSafeInteger(classDelta) || !Number.isSafeInteger(multiplierTenths) || multiplierTenths < 0) {
     throw new Error('全班差額或倍率不正確');

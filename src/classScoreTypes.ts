@@ -44,6 +44,7 @@ export type ClassScoreBatch = {
   multiplierTenths: number;
   excludedStudentIds: string[];
   appliedCount: number;
-  studentChanges: Array<{ studentId: string; actualDelta: number; historyId: string }>;
+  excludedSeats: string[];
+  studentChanges: Array<{ studentId: string; actualDelta: number; performanceDelta: number; historyId: string }>;
   reverted: boolean;
 };
