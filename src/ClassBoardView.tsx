@@ -34,22 +34,25 @@ export default function ClassBoardView({ db, namespace, classId }: { db: Firesto
   const completed = today.filter(item => progress.get(item.id)?.committed).length;
   const todayDelta = entries.reduce((sum, row) => sum + row.committedDelta + row.adjustmentDelta, 0);
   const signed = (value: number) => (value > 0 ? '+' : '') + formatClassScore(value);
-  return <main className="mx-auto max-w-4xl space-y-4 px-4 py-8 sm:py-12">
+  return <main className="mx-auto max-w-6xl space-y-6 px-4 py-8 sm:px-6 sm:py-10">
     <h1 className="class-board-title rounded-2xl border px-5 py-3 text-center text-2xl font-bold sm:text-4xl">{title} · 全班榮譽積分</h1>
-    <section className="class-score-card rounded-3xl border px-6 py-6 text-center">
-      <h2 className="text-xl font-bold">全班累積總分</h2>
-      <p className="text-[clamp(4rem,12vw,9rem)] font-black leading-tight tabular-nums">{formatClassScore(total)}</p>
-      <p className="text-lg font-bold">今日進度 {completed}/{today.length} ・ 今日累計 {signed(todayDelta)}</p>
-    </section>
-    <section className="class-score-card rounded-3xl border px-6 py-4">
-      <h2 className="mb-3 text-xl font-bold">今日固定項目</h2>
-      {today.map(item => {
-        const row = progress.get(item.id);
-        return <div key={item.id} className="flex items-center justify-between gap-4 border-t border-[var(--forest-line)] py-4 text-lg font-bold sm:text-2xl">
-          <span>{item.title}</span><span className={`shrink-0 rounded-full border px-3 py-1 ${row?.committed ? 'class-score-complete' : 'class-score-pending'}`}>
-            {row?.committed ? `已完成 ${signed(row.committedDelta + row.adjustmentDelta)}` : '未完成'}</span>
-        </div>;
-      })}
-    </section>
+    <div className="grid gap-6 lg:grid-cols-12 lg:items-start">
+      <section className="class-score-card rounded-3xl border px-6 py-8 text-center lg:col-span-5">
+        <h2 className="text-xl font-bold">全班累積總分</h2>
+        <p className="text-[clamp(4rem,9vw,7.5rem)] font-black leading-tight tabular-nums">{formatClassScore(total)}</p>
+        <p className="text-lg font-bold">今日進度 {completed}/{today.length} ・ 今日累計 {signed(todayDelta)}</p>
+      </section>
+      <section className="class-score-card rounded-3xl border px-6 py-5 lg:col-span-7">
+        <h2 className="mb-3 text-xl font-bold">今日固定項目</h2>
+        {!today.length && <p className="border-t border-[var(--forest-line)] py-4 text-lg font-bold">目前沒有設定今日固定項目。</p>}
+        {today.map(item => {
+          const row = progress.get(item.id);
+          return <div key={item.id} className="flex items-center justify-between gap-4 border-t border-[var(--forest-line)] py-4 text-lg font-bold sm:text-2xl">
+            <span>{item.title}</span><span className={`shrink-0 rounded-full border px-3 py-1 ${row?.committed ? 'class-score-complete' : 'class-score-pending'}`}>
+              {row?.committed ? `已完成 ${signed(row.committedDelta + row.adjustmentDelta)}` : '未完成'}</span>
+          </div>;
+        })}
+      </section>
+    </div>
   </main>;
 }
