@@ -26,8 +26,8 @@ export default function ClassBoardView({ db, namespace, classId }: { db: Firesto
     ];
     return () => listeners.forEach(unsubscribe => unsubscribe());
   }, [refs, date]);
-  if (error) return <p role="alert" className="p-8 text-center">{error}</p>;
-  if (!title) return <p role="status" className="p-8 text-center">載入全班分數中…</p>;
+  if (error) return <div className="mx-auto max-w-xl px-4 py-12"><p role="alert" className="class-score-alert rounded-2xl border p-6 text-center font-bold">{error}</p></div>;
+  if (!title) return <div className="mx-auto max-w-xl px-4 py-12"><p role="status" className="class-score-card rounded-2xl border p-6 text-center font-bold">載入全班分數中…</p></div>;
   const entries = day?.date === date ? day.items : [];
   const progress = new Map(entries.map(item => [item.itemId, item]));
   const today = items.filter(item => item.enabled && (item.scope === 'daily' || item.effectiveDate === date));
@@ -35,7 +35,7 @@ export default function ClassBoardView({ db, namespace, classId }: { db: Firesto
   const todayDelta = entries.reduce((sum, row) => sum + row.committedDelta + row.adjustmentDelta, 0);
   const signed = (value: number) => (value > 0 ? '+' : '') + formatClassScore(value);
   return <main className="mx-auto max-w-4xl space-y-4 px-4 py-8 sm:py-12">
-    <h1 className="text-center text-2xl font-bold sm:text-4xl">{title} · 全班榮譽積分</h1>
+    <h1 className="class-board-title rounded-2xl border px-5 py-3 text-center text-2xl font-bold sm:text-4xl">{title} · 全班榮譽積分</h1>
     <section className="class-score-card rounded-3xl border px-6 py-6 text-center">
       <h2 className="text-xl font-bold">全班累積總分</h2>
       <p className="text-[clamp(4rem,12vw,9rem)] font-black leading-tight tabular-nums">{formatClassScore(total)}</p>
@@ -45,8 +45,8 @@ export default function ClassBoardView({ db, namespace, classId }: { db: Firesto
       <h2 className="mb-3 text-xl font-bold">今日固定項目</h2>
       {today.map(item => {
         const row = progress.get(item.id);
-        return <div key={item.id} className="flex items-center justify-between gap-4 border-t py-4 text-lg font-bold sm:text-2xl">
-          <span>{item.title}</span><span className={`shrink-0 rounded-full border px-3 py-1 ${row?.committed ? 'class-score-complete' : 'bg-slate-100 text-slate-700'}`}>
+        return <div key={item.id} className="flex items-center justify-between gap-4 border-t border-[var(--forest-line)] py-4 text-lg font-bold sm:text-2xl">
+          <span>{item.title}</span><span className={`shrink-0 rounded-full border px-3 py-1 ${row?.committed ? 'class-score-complete' : 'class-score-pending'}`}>
             {row?.committed ? `已完成 ${signed(row.committedDelta + row.adjustmentDelta)}` : '未完成'}</span>
         </div>;
       })}

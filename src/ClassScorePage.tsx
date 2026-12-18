@@ -237,8 +237,8 @@ export default function ClassScorePage({ db, namespace, classId, students, norma
     });
   };
   return <div className="class-score-page grid gap-4 lg:grid-cols-12">
-    {loadError && <p role="alert" className="lg:col-span-12">無法載入全班資料。{loadError}</p>}
-    {error && tab === null && <p role="alert" className="lg:col-span-12">{error}</p>}
+    {loadError && <p role="alert" className="class-score-alert rounded-xl border px-4 py-3 text-sm font-bold lg:col-span-12">無法載入全班資料。{loadError}</p>}
+    {error && tab === null && <p role="alert" className="class-score-alert rounded-xl border px-4 py-3 text-sm font-bold lg:col-span-12">{error}</p>}
     <div className="space-y-4 lg:col-span-7">
       <section className={card}>
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -255,7 +255,7 @@ export default function ClassScorePage({ db, namespace, classId, students, norma
         {!today.length && <p>請從管理加入打卡項目。</p>}
         {today.map(item => {
           const row = progress.get(item.id);
-          return <div key={item.id} className="flex flex-wrap items-center gap-3 border-b py-2">
+          return <div key={item.id} className="flex flex-wrap items-center gap-3 border-b border-[var(--forest-line)] py-2">
             <label className="flex flex-1 gap-2"><input type="checkbox" disabled={blocked || row?.committed} checked={row?.committed || (chosen[item.id] ?? item.defaultSelected)}
               onChange={event => setChosen({ ...chosen, [item.id]: event.target.checked })} />{item.title}</label>
             {row?.committed ? <span>已入帳 {signed(row.committedDelta + row.adjustmentDelta)}{row.adjustmentDelta !== 0 && `（含臨時 ${signed(row.adjustmentDelta)}）`}</span> :
@@ -287,7 +287,7 @@ export default function ClassScorePage({ db, namespace, classId, students, norma
         <h2 className="text-lg font-bold">今日缺席人員</h2>
         <input className={input} aria-label="缺席座號" placeholder="例：5, 12" value={absenceInput ?? savedText} onChange={event => setAbsenceInput(event.target.value)} />
         <p className="text-sm">已辨識 {roster.filter(student => parsed.ids.includes(student.id)).map(student => student.studentNumber).join('、') || '—'} ｜ 出席 {roster.length - parsed.ids.length}/{roster.length}</p>
-        {!!parsed.invalid.length && <p role="alert">查無座號或座號重複 {parsed.invalid.join('、')}</p>}
+        {!!parsed.invalid.length && <p role="alert" className="class-score-alert rounded-lg border px-3 py-2 text-sm font-bold">查無座號或座號重複 {parsed.invalid.join('、')}</p>}
         {dirtyAbsences && <p className="text-sm">儲存缺席後即可入帳。</p>}
         <div className="flex flex-wrap gap-2">
           <button className={button} disabled={blocked || !!parsed.invalid.length || !dirtyAbsences} onClick={() => void saveAttendance(parsed.ids)}>儲存缺席</button>
@@ -301,9 +301,9 @@ export default function ClassScorePage({ db, namespace, classId, students, norma
         <div className="mb-3 flex items-center justify-between"><h2 className="text-lg font-bold">全班計分管理</h2><button className={button} disabled={busy} aria-label="關閉管理" onClick={() => setTab(null)}>×</button></div>
         <div className="mb-3 flex flex-wrap gap-2">{['打卡項目', '連動倍率 N', '異動紀錄'].map((label, index) =>
           <button key={label} className={button} aria-pressed={tab === index} onClick={() => setTab(index)}>{label}</button>)}</div>
-        {error && <p role="alert" className="mb-3">{error}</p>}
+        {error && <p role="alert" className="class-score-alert mb-3 rounded-lg border px-3 py-2 text-sm font-bold">{error}</p>}
         {tab === 0 && <div className="space-y-3">
-          {templates.map((item, index) => <div key={item.id} className="flex flex-wrap items-center gap-2 border-b py-2">
+          {templates.map((item, index) => <div key={item.id} className="flex flex-wrap items-center gap-2 border-b border-[var(--forest-line)] py-2">
             <span className="mr-auto">{item.title} {signed(item.defaultDelta)} ・ {item.enabled ? '啟用' : '停用'}</span>
             <button className={button} onClick={() => setDraft(item)}>編輯</button>
             <button className={button} disabled={busy || index === 0} onClick={() => void run(async () => {
@@ -358,7 +358,7 @@ export default function ClassScorePage({ db, namespace, classId, students, norma
         {tab === 2 && <div className="space-y-2">
           <p className="text-sm">請用復原修正誤操作。</p>
           {!batches.length && <p>目前沒有異動紀錄。</p>}
-          {batches.map(batch => <article key={batch.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3">
+          {batches.map(batch => <article key={batch.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--forest-line)] p-3">
             <div><p>{batch.time ? new Date(batch.time).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei' }) : batch.date} ・ {batch.kind === 'routine_commit' ? '打卡入帳' : '臨時加減'}</p>
               <p>{batch.routineItems.map(item => item.title).join('、')} {signed(batch.classDelta)} ・ N {batch.multiplierTenths / 10} ・ {batch.appliedCount} 人{batch.excludedSeats?.length ? ` ・ 排除 ${batch.excludedSeats.join('、')}` : ''}</p></div>
             <button className={button} disabled={busy || batch.reverted} onClick={() => {

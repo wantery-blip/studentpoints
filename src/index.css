@@ -305,7 +305,7 @@ body {
   box-shadow: 0 4px 12px rgba(35,71,45,.18) !important;
 }
 
-.forest-brand-copy { min-width: 190px; position: relative; }
+.forest-brand-copy { min-width: 0; position: relative; }
 .forest-brand-title {
   margin: 0;
   color: var(--forest-moss-deep);
@@ -317,7 +317,7 @@ body {
 }
 .forest-brand-subtitle {
   margin: .12rem 0 0;
-  color: #758573;
+  color: #526450;
   font-size: .66rem;
   letter-spacing: .12em;
 }
@@ -845,6 +845,22 @@ body {
   border-color: var(--forest-line);
   box-shadow: var(--forest-shadow);
 }
+.class-board-title {
+  color: var(--forest-ink);
+  background: color-mix(in srgb, var(--forest-paper) 88%, white);
+  border-color: var(--forest-line);
+  box-shadow: var(--forest-shadow);
+}
+.class-score-pending {
+  color: var(--forest-ink);
+  border-color: var(--forest-line);
+  background: color-mix(in srgb, var(--forest-paper) 65%, white);
+}
+.class-score-alert {
+  color: #9f1239;
+  border-color: #fda4af;
+  background: #fff1f2;
+}
 .class-score-button,
 .class-score-complete {
   color: var(--forest-moss-deep);
@@ -938,6 +954,12 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: .5rem;
+}
+
+@media (max-width: 1320px) and (min-width: 640px) {
+  .forest-topbar { gap: .55rem !important; padding-inline: .85rem !important; }
+  .forest-topbar > div:last-child { gap: .38rem !important; }
+  .forest-class-select { max-width: 9.5rem; }
 }
 
 @media (max-width: 1023px) {

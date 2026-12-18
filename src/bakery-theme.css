@@ -42,8 +42,9 @@
 }
 
 [data-website-style="bakery"] .forest-brand-copy {
-  padding-left: 2.3rem;
-  background: var(--growth-card-corner) left center / 1.8rem auto no-repeat;
+  min-width: 0;
+  padding-left: 2.05rem;
+  background: var(--growth-card-corner) left center / 1.7rem auto no-repeat;
 }
 
 [data-website-style="bakery"] .forest-brand-subtitle { color: #785742; }
