@@ -19,6 +19,14 @@ export function parseMultiplier(input: string): number | null {
 
 export const toTenths = (value: number) => Math.round(value * 10);
 export const fromTenths = (value: number) => value / 10;
+export function studentDeltaTenths(classDelta: number, multiplierTenths: number): number {
+  if (!Number.isSafeInteger(classDelta) || !Number.isSafeInteger(multiplierTenths) || multiplierTenths < 0) {
+    throw new Error('全班差額或倍率不正確');
+  }
+  const result = classDelta * multiplierTenths;
+  if (!Number.isSafeInteger(result)) throw new Error('連動分數超出安全範圍');
+  return result;
+}
 export const formatClassScore = (value: number) => {
   const tenths = toTenths(value);
   return tenths % 10 === 0 ? String(tenths / 10) : (tenths / 10).toFixed(1);
@@ -32,7 +40,7 @@ export function parseAbsentSeats(input: string, students: Array<{ id: string; st
     const seat = normalize(student.studentNumber);
     if (seat) bySeat.set(seat, [...(bySeat.get(seat) || []), student]);
   }
-  const seats = [...new Set(input.split(/[,，、\s]+/).map(normalize).filter(Boolean))];
+  const seats = [...new Set(input.split(/[,，、\s]+/).filter(Boolean).map(normalize).filter(Boolean))];
   const invalid = seats.filter(seat => (bySeat.get(seat)?.length || 0) !== 1);
   return { seats, invalid, ids: seats.filter(seat => !invalid.includes(seat)).map(seat => bySeat.get(seat)![0].id) };
 }

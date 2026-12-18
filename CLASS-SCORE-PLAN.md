@@ -4,8 +4,9 @@
 
 本文件記錄 2026-12-18 的開發計畫。全班計分尚未上線。
 
-- 已新增 `src/classScoreMath.ts`，包含倍率解析、十分位運算、台灣日期與缺席座號解析。
-- 已新增 `tests/class-score-math.test.mjs`，上述基礎測試曾在 Node 26 執行通過。尚未執行此功能的 Firestore 整合、畫面及完整驗收。
+- 第一階段已建立 `src/classScoreMath.ts` 的倍率解析、十分位運算、台灣日期與缺席座號解析，以及 `src/classScoreTypes.ts` 的資料結構草案。
+- `tests/class-score-math.test.mjs` 驗證倍率、精度、台灣跨日及座號解析。尚未執行此功能的 Firestore 整合、畫面及完整驗收。
+- 為避免網站先於 Firestore 規則發布而使新增學生失敗，`joinedDate` 實際寫入及其規則留待第二階段與規則一同完成；舊學生資料需相容處理。
 - 教師操作頁、投影頁、Firestore 資料與權限、入帳與復原、備份均尚未實作。
 - 教室 EXE 的原始碼、建置腳本和相關後端程式已存入 GitHub，EXE 執行檔保留在原電腦。重新部署前仍應核對正式 Cloud Run 的版本與設定。
 - 本文件與基礎運算檔案不包含帳密、權杖或 `.env`。在另一台電腦先執行 `git pull --ff-only origin main`，再閱讀本文件、`STYLE_ASSETS.md` 和目前程式碼。
@@ -21,6 +22,8 @@
 ## 實作順序
 
 ### 1. 資料結構及運算
+
+資料結構草案以既有 `artifacts/{namespace}/public/data/classes/{classId}` 作為班級範圍。建議分別使用 `class_score/state` 保存總分與倍率、`routine_items/{itemId}` 保存模板、`class_score_days/{date}` 保存當日進度、`class_score_attendance/{date}` 保存教師專用缺席資料、`class_score_batches/{batchId}` 保存批次及復原資料。每日文件 ID 使用台灣日期 `YYYY-MM-DD`。第二階段需在寫入前確認規則、Firestore 文件大小與交易上限，並為批次及逐生歷程建立一致的冪等機制。
 
 - 設計班級總分、固定項目模板、按班級與台灣日期區分的每日進度、教師專用缺席清單及異動批次。模板支援每日固定、僅今日、排序、停用與預設勾選。刪除項目須保留歷史名稱。
 - 倍率以十分位整數儲存／計算。接受非負整數、最多一位小數，以及可精確換成十分位的分數，例如 `1/2`、`1/5`、`1/10`、`3/2`。拒絕 `1/3`、`0.25`、`1/4`、負數和零分母。修改倍率不回溯舊批次。
