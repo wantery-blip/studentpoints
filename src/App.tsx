@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import ClassScorePage from './ClassScorePage';
 import ClassBoardView from './ClassBoardView';
 import { addScore, formatClassScore, taiwanDateKey, toTenths, fromTenths } from './classScoreMath';
+import { readClassScoreBackupSnapshot } from './classScoreBackup';
 import { ScoreImportModal } from './ScoreImportModal';
 import { commitScoreChunk, scoreBatchChunks, undoScoreChunk, type ScoreEntry, type ScoreUndoItem } from './scoreBatches';
 import { BulkStudentCodes } from './BulkStudentCodes';
@@ -1204,6 +1205,20 @@ function Dashboard({ user, teacherId, onLogout }) {
     });
   }, [backupUrl, selectedClass, selectedClassId, teacherEmail, teacherId]);
 
+  const sendClassScoreBackup = useCallback((event: Record<string, unknown>) => {
+    if (!backupUrl || !selectedClassId || !selectedClass) return;
+    postSheetEvent(backupUrl.trim(), {
+      occurredAt: new Date().toISOString(),
+      teacherId,
+      teacherEmail,
+      classId: selectedClassId,
+      className: selectedClass.name || '未命名班級',
+      classCode: selectedClass.classCode || '',
+      totalGroups: selectedClass.totalGroups || 0,
+      ...event
+    });
+  }, [backupUrl, selectedClass, selectedClassId, teacherEmail, teacherId]);
+
   const handleClassCreated = useCallback((newClass) => {
     if (!backupUrl) return;
     postSheetEvent(backupUrl.trim(), {
@@ -1520,6 +1535,9 @@ function Dashboard({ user, teacherId, onLogout }) {
       if (!silent) notify('目前沒有可備份的學生資料', 'info');
       return false;
     }
+    const classScore = currentClass?.id
+      ? await readClassScoreBackupSnapshot(db, appId, currentClass.id, taiwanDateKey(), currentStudents)
+      : null;
     const payload = {
       action: 'snapshot',
       occurredAt: new Date().toISOString(),
@@ -1543,7 +1561,8 @@ function Dashboard({ user, teacherId, onLogout }) {
         lastReason: s.lastReason,
         lastUpdate: s.lastUpdate?.seconds
           ? new Date(s.lastUpdate.seconds * 1000).toISOString() : null
-      }))
+      })),
+      ...(classScore ? { classScore } : {})
     };
     try {
       await fetch(url.trim(), {
@@ -2673,7 +2692,7 @@ function Dashboard({ user, teacherId, onLogout }) {
         </div>
       ) : dashboardView === 'class' ? (
         <ClassScorePage key={selectedClassId} db={db} namespace={appId} classId={selectedClassId}
-          students={students} normalizeSeat={normalizeSeatNumber} />
+          students={students} normalizeSeat={normalizeSeatNumber} onBackupEvent={sendClassScoreBackup} />
       ) : (
         <>
           <div className="forest-workspace animate-fade-in-up">

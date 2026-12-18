@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { doc, onSnapshot, setDoc, writeBatch, type Firestore } from 'firebase/firestore';
 import { classScoreRefs, createClassScoreStore } from './classScoreStore';
-import { formatClassScore, MULTIPLIER_HINT, parseAbsentSeats, parseMultiplier, taiwanDateKey } from './classScoreMath';
+import { addScore, formatClassScore, MULTIPLIER_HINT, parseAbsentSeats, parseMultiplier, taiwanDateKey } from './classScoreMath';
+import { buildClassScoreBatchPayload, buildClassScoreSnapshotData } from './classScoreBackup';
 import type { ClassScoreAttendance, ClassScoreBatch, ClassScoreDay, ClassScoreState, RoutineItem } from './classScoreTypes';
 
 const signed = (value: number) => (value > 0 ? '+' : '') + formatClassScore(value);
@@ -11,9 +12,16 @@ const input = 'w-full rounded-lg border bg-white px-3 py-2 text-slate-800';
 const options = ['0', '0.1', '0.2', '0.5', '1', '1.5', '2'];
 const emptyItem = { title: '', defaultDelta: 1, defaultSelected: false, enabled: true, scope: 'daily' as const };
 type Student = { id: string; studentNumber?: string; classId: string; active?: boolean; status?: string; joinedDate?: string };
-type Props = { db: Firestore; namespace: string; classId: string; students: Student[]; normalizeSeat: (seat: unknown) => string };
+type Props = {
+  db: Firestore;
+  namespace: string;
+  classId: string;
+  students: Student[];
+  normalizeSeat: (seat: unknown) => string;
+  onBackupEvent?: (event: Record<string, unknown>) => void;
+};
 
-export default function ClassScorePage({ db, namespace, classId, students, normalizeSeat }: Props) {
+export default function ClassScorePage({ db, namespace, classId, students, normalizeSeat, onBackupEvent }: Props) {
   const refs = useMemo(() => classScoreRefs(db, namespace, classId), [db, namespace, classId]);
   const store = useMemo(() => createClassScoreStore(db, namespace, classId), [db, namespace, classId]);
   const [date, setDate] = useState(taiwanDateKey);
@@ -105,15 +113,78 @@ export default function ClassScorePage({ db, namespace, classId, students, norma
   const preview = (change: number) => `${signed(change)} × ${multiplier} → 預計 ${eligible} 人各 ${signed(change * multiplier)}${ignoreAbsences || !savedText ? '' : `（排除 ${savedText}）`}${change < 0 && multiplier > 0 ? '。低於可扣餘額時以實際扣分入帳。' : ''}`;
   const canPost = !blocked && !parsed.invalid.length && !dirtyAbsences;
   const integer = (value: number) => Number.isSafeInteger(value) && value !== 0;
+  const emitBackup = (event: Record<string, unknown>) => {
+    try {
+      onBackupEvent?.(event);
+    } catch (backupError) {
+      console.error('全班計分試算表備份通知失敗', backupError);
+    }
+  };
+  const projectDayItems = (batch: Pick<ClassScoreBatch, 'kind' | 'routineItems'>, revert = false) => {
+    const baseItems = day?.date === date ? day.items.map(row => ({ ...row })) : [];
+    const byId = new Map(baseItems.map(row => [row.itemId, row]));
+    const sign = revert ? -1 : 1;
+    for (const item of batch.routineItems) {
+      const existing = byId.get(item.itemId) ?? {
+        itemId: item.itemId,
+        title: item.title,
+        committed: false,
+        committedDelta: 0,
+        adjustmentDelta: 0
+      };
+      if (batch.kind === 'routine_commit') {
+        existing.committed = !revert;
+        existing.committedDelta = revert ? 0 : item.delta;
+      } else {
+        existing.adjustmentDelta += sign * item.delta;
+      }
+      byId.set(item.itemId, existing);
+    }
+    return [...byId.values()];
+  };
   const post = (kind: ClassScoreBatch['kind'], items: Array<{ itemId: string; delta: number }>) => {
     const beforeCommit = kind === 'routine_adjust' && !progress.get(items[0].itemId)?.committed;
     if (beforeCommit && !window.confirm('此項目今日尚未打卡。仍要入帳臨時加減？')) return;
-    void run(() => store.post({ batchId: doc(refs.batches).id, date, kind, items, studentIds: roster.map(student => student.id), ignoreAbsences, allowBeforeCommit: beforeCommit }));
+    void run(async () => {
+      const batchId = doc(refs.batches).id;
+      const batch = await store.post({
+        batchId,
+        date,
+        kind,
+        items,
+        studentIds: roster.map(student => student.id),
+        ignoreAbsences,
+        allowBeforeCommit: beforeCommit
+      });
+      emitBackup(buildClassScoreBatchPayload({
+        action: 'class_score_batch',
+        batch: { ...batch, batchId },
+        classScore: buildClassScoreSnapshotData({
+          date,
+          state: { ...state, total: addScore(state?.total ?? 0, batch.classDelta) },
+          templates,
+          day: { date, items: projectDayItems(batch, false) },
+          attendance,
+          students
+        })
+      }));
+    });
   };
   const commit = (items: RoutineItem[]) => post('routine_commit', items.map(item => ({ itemId: item.id, delta: itemDelta(item) })));
   const saveAttendance = (ids: string[]) => run(async () => {
     await setDoc(doc(refs.attendance, date), { classId, date, absentStudentIds: ids });
     setAbsenceInput(undefined);
+    emitBackup({
+      action: 'class_score_snapshot',
+      classScore: buildClassScoreSnapshotData({
+        date,
+        state,
+        templates,
+        day,
+        attendance: { classId, date, absentStudentIds: ids },
+        students
+      })
+    });
   });
   const setMultiplier = (text: string) => {
     const value = parseMultiplier(text);
@@ -121,6 +192,17 @@ export default function ClassScorePage({ db, namespace, classId, students, norma
     void run(async () => {
       await setDoc(refs.state, { classId, multiplierTenths: value }, { merge: true });
       setMultiplierInput(undefined);
+      emitBackup({
+        action: 'class_score_snapshot',
+        classScore: buildClassScoreSnapshotData({
+          date,
+          state: { ...state, multiplierTenths: value },
+          templates,
+          day,
+          attendance,
+          students
+        })
+      });
     });
   };
   const saveTemplate = (event: React.FormEvent) => {
@@ -129,9 +211,29 @@ export default function ClassScorePage({ db, namespace, classId, students, norma
     void run(async () => {
       const ref = draft.id ? doc(refs.templates, draft.id) : doc(refs.templates);
       const order = templates.find(item => item.id === draft.id)?.order ?? templates.length;
-      await setDoc(ref, { ...draft, id: ref.id, title: draft.title.trim(), order,
-        effectiveDate: draft.scope === 'today' ? draft.effectiveDate || date : '' });
+      const savedTemplate: RoutineItem = {
+        ...draft,
+        id: ref.id,
+        title: draft.title.trim(),
+        order,
+        effectiveDate: draft.scope === 'today' ? draft.effectiveDate || date : ''
+      };
+      await setDoc(ref, savedTemplate);
+      const nextTemplates = draft.id
+        ? templates.map(item => (item.id === ref.id ? savedTemplate : item))
+        : [...templates, savedTemplate];
       setDraft({ ...emptyItem });
+      emitBackup({
+        action: 'class_score_snapshot',
+        classScore: buildClassScoreSnapshotData({
+          date,
+          state,
+          templates: nextTemplates,
+          day,
+          attendance,
+          students
+        })
+      });
     });
   };
   return <div className="class-score-page grid gap-4 lg:grid-cols-12">
@@ -210,8 +312,33 @@ export default function ClassScorePage({ db, namespace, classId, students, norma
               const batch = writeBatch(db);
               reordered.forEach((row, order) => batch.update(doc(refs.templates, row.id), { order }));
               await batch.commit();
+              emitBackup({
+                action: 'class_score_snapshot',
+                classScore: buildClassScoreSnapshotData({
+                  date,
+                  state,
+                  templates: reordered.map((row, order) => ({ ...row, order })),
+                  day,
+                  attendance,
+                  students
+                })
+              });
             })}>上移</button>
-            <button className={button} disabled={busy} onClick={() => void run(() => setDoc(doc(refs.templates, item.id), { enabled: !item.enabled }, { merge: true }))}>{item.enabled ? '停用' : '啟用'}</button>
+            <button className={button} disabled={busy} onClick={() => void run(async () => {
+              const nextEnabled = !item.enabled;
+              await setDoc(doc(refs.templates, item.id), { enabled: nextEnabled }, { merge: true });
+              emitBackup({
+                action: 'class_score_snapshot',
+                classScore: buildClassScoreSnapshotData({
+                  date,
+                  state,
+                  templates: templates.map(row => (row.id === item.id ? { ...row, enabled: nextEnabled } : row)),
+                  day,
+                  attendance,
+                  students
+                })
+              });
+            })}>{item.enabled ? '停用' : '啟用'}</button>
           </div>)}
           <form className="space-y-2" onSubmit={saveTemplate}>
             <label className="block">項目名稱<input required maxLength={80} className={input} value={draft.title} onChange={event => setDraft({ ...draft, title: event.target.value })} /></label>
@@ -234,7 +361,24 @@ export default function ClassScorePage({ db, namespace, classId, students, norma
           {batches.map(batch => <article key={batch.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3">
             <div><p>{batch.time ? new Date(batch.time).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei' }) : batch.date} ・ {batch.kind === 'routine_commit' ? '打卡入帳' : '臨時加減'}</p>
               <p>{batch.routineItems.map(item => item.title).join('、')} {signed(batch.classDelta)} ・ N {batch.multiplierTenths / 10} ・ {batch.appliedCount} 人{batch.excludedSeats?.length ? ` ・ 排除 ${batch.excludedSeats.join('、')}` : ''}</p></div>
-            <button className={button} disabled={busy || batch.reverted} onClick={() => { if (window.confirm('確定復原這筆全班異動？')) void run(() => store.undo(batch.id)); }}>{batch.reverted ? '已復原' : '復原'}</button>
+            <button className={button} disabled={busy || batch.reverted} onClick={() => {
+              if (!window.confirm('確定復原這筆全班異動？')) return;
+              void run(async () => {
+                await store.undo(batch.id);
+                emitBackup(buildClassScoreBatchPayload({
+                  action: 'class_score_undo',
+                  batch: { ...batch, batchId: batch.id, reverted: true },
+                  classScore: buildClassScoreSnapshotData({
+                    date,
+                    state: { ...state, total: addScore(state?.total ?? 0, -batch.classDelta) },
+                    templates,
+                    day: { date, items: projectDayItems(batch, true) },
+                    attendance,
+                    students
+                  })
+                }));
+              });
+            }}>{batch.reverted ? '已復原' : '復原'}</button>
           </article>)}
         </div>}
       </section>

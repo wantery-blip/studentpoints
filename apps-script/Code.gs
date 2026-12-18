@@ -22,6 +22,24 @@ const LOG_HEADERS = [
 const STUDENT_HEADER_ROW = 8;
 const STUDENT_DATA_ROW = STUDENT_HEADER_ROW + 1;
 const LOG_START_COLUMN = 9;
+const CLASS_SCORE_SUMMARY_START_COLUMN = 20;
+const CLASS_SCORE_SUMMARY_FIELDS = [
+  ['全班累積總分'], ['連動倍率 N'], ['倍率十分位'], ['備份日期'],
+  ['缺席學生 ID'], ['缺席座號'], ['全班同步時間']
+];
+const ROUTINE_TEMPLATE_START_COLUMN = 23;
+const ROUTINE_TEMPLATE_HEADERS = [
+  '項目 ID', '項目名稱', '預設分數', '預設勾選', '啟用', '排序', '適用範圍', '有效日期'
+];
+const CLASS_DAY_START_COLUMN = 32;
+const CLASS_DAY_HEADERS = [
+  '日期', '項目 ID', '項目名稱', '已打卡', '打卡分數', '臨時加減合計'
+];
+const CLASS_BATCH_START_COLUMN = 39;
+const CLASS_BATCH_HEADERS = [
+  '操作時間', '動作', '批次 ID', '日期', '批次類型', '項目明細',
+  '全班差額', '倍率 N', '連動人數', '排除學生 ID', '排除座號', '已復原'
+];
 
 function doPost(e) {
   try {
@@ -36,6 +54,16 @@ function doPost(e) {
       appendScoreLogs_(sheet, payload);
     } else if (payload.action === 'snapshot') {
       writeSnapshot_(sheet, payload);
+      if (payload.classScore) {
+        writeClassScoreSnapshot_(sheet, payload);
+      }
+    } else if (payload.action === 'class_score_snapshot') {
+      writeClassScoreSnapshot_(sheet, payload);
+    } else if (payload.action === 'class_score_batch' || payload.action === 'class_score_undo') {
+      appendClassScoreBatch_(sheet, payload);
+      if (payload.classScore) {
+        writeClassScoreSnapshot_(sheet, payload);
+      }
     }
     // class_created 只需確保該班有獨立分頁與欄位列。
     return json_({ ok: true, sheet: sheet.getName() });
@@ -142,8 +170,143 @@ function appendScoreLogs_(sheet, payload) {
   sheet.getRange(Math.max(logLastRow + 1, 2), LOG_START_COLUMN, rows.length, LOG_HEADERS.length).setValues(rows);
 }
 
+function ensureClassScoreLayout_(sheet) {
+  sheet.getRange(1, CLASS_SCORE_SUMMARY_START_COLUMN, CLASS_SCORE_SUMMARY_FIELDS.length, 1)
+    .setValues(CLASS_SCORE_SUMMARY_FIELDS)
+    .setFontWeight('bold')
+    .setBackground('#e0e7ff');
+  sheet.getRange(1, ROUTINE_TEMPLATE_START_COLUMN, 1, ROUTINE_TEMPLATE_HEADERS.length)
+    .setValues([ROUTINE_TEMPLATE_HEADERS])
+    .setFontWeight('bold')
+    .setBackground('#e0e7ff');
+  sheet.getRange(1, CLASS_DAY_START_COLUMN, 1, CLASS_DAY_HEADERS.length)
+    .setValues([CLASS_DAY_HEADERS])
+    .setFontWeight('bold')
+    .setBackground('#e0e7ff');
+  sheet.getRange(1, CLASS_BATCH_START_COLUMN, 1, CLASS_BATCH_HEADERS.length)
+    .setValues([CLASS_BATCH_HEADERS])
+    .setFontWeight('bold')
+    .setBackground('#e0e7ff');
+}
+
+function writeClassScoreSnapshot_(sheet, payload) {
+  ensureClassScoreLayout_(sheet);
+  const cs = payload.classScore || payload;
+  const multiplierTenths = Number(cs.multiplierTenths) || 0;
+  const multiplier = cs.multiplier !== undefined && cs.multiplier !== null
+    ? Number(cs.multiplier) || 0
+    : multiplierTenths / 10;
+
+  sheet.getRange(1, CLASS_SCORE_SUMMARY_START_COLUMN + 1, CLASS_SCORE_SUMMARY_FIELDS.length, 1).setValues([
+    [Number(cs.total) || 0],
+    [multiplier],
+    [multiplierTenths],
+    [cs.date || ''],
+    [joinList_(cs.absentStudentIds, ', ')],
+    [joinList_(cs.absentSeats, '、')],
+    [payload.occurredAt || new Date().toISOString()]
+  ]);
+
+  if (Array.isArray(cs.templates)) {
+    clearDynamicTable_(sheet, ROUTINE_TEMPLATE_START_COLUMN, ROUTINE_TEMPLATE_HEADERS.length);
+    if (cs.templates.length) {
+      const templateRows = cs.templates.map(item => [
+        item.id || '',
+        item.title || '',
+        Number(item.defaultDelta) || 0,
+        item.defaultSelected ? '是' : '否',
+        item.enabled !== false ? '啟用' : '停用',
+        Number(item.order) || 0,
+        item.scope === 'today' ? '僅今日有效' : '每日固定',
+        item.effectiveDate || ''
+      ]);
+      sheet.getRange(2, ROUTINE_TEMPLATE_START_COLUMN, templateRows.length, ROUTINE_TEMPLATE_HEADERS.length)
+        .setValues(templateRows);
+    }
+  }
+
+  if (cs.day && Array.isArray(cs.day.items)) {
+    clearDynamicTable_(sheet, CLASS_DAY_START_COLUMN, CLASS_DAY_HEADERS.length);
+    if (cs.day.items.length) {
+      const dayDate = cs.day.date || cs.date || '';
+      const dayRows = cs.day.items.map(item => [
+        dayDate,
+        item.itemId || '',
+        item.title || '',
+        item.committed ? '已打卡' : '未打卡',
+        Number(item.committedDelta) || 0,
+        Number(item.adjustmentDelta) || 0
+      ]);
+      sheet.getRange(2, CLASS_DAY_START_COLUMN, dayRows.length, CLASS_DAY_HEADERS.length)
+        .setValues(dayRows);
+    }
+  }
+
+  if (Array.isArray(cs.batches) && cs.batches.length && lastNonEmptyRow_(sheet, CLASS_BATCH_START_COLUMN) <= 1) {
+    const batchRows = cs.batches.map(batch =>
+      formatClassScoreBatchRow_(payload.occurredAt || new Date().toISOString(), batch.reverted ? 'class_score_undo' : 'class_score_batch', batch)
+    );
+    sheet.getRange(2, CLASS_BATCH_START_COLUMN, batchRows.length, CLASS_BATCH_HEADERS.length)
+      .setValues(batchRows);
+  }
+}
+
+function appendClassScoreBatch_(sheet, payload) {
+  ensureClassScoreLayout_(sheet);
+  const batch = payload.batch || {};
+  const row = formatClassScoreBatchRow_(
+    payload.occurredAt || new Date().toISOString(),
+    payload.action || 'class_score_batch',
+    batch
+  );
+  const batchLastRow = lastNonEmptyRow_(sheet, CLASS_BATCH_START_COLUMN);
+  sheet.getRange(Math.max(batchLastRow + 1, 2), CLASS_BATCH_START_COLUMN, 1, CLASS_BATCH_HEADERS.length)
+    .setValues([row]);
+}
+
+function formatClassScoreBatchRow_(occurredAt, action, batch) {
+  const multiplierTenths = Number(batch.multiplierTenths) || 0;
+  const multiplier = batch.multiplier !== undefined && batch.multiplier !== null
+    ? Number(batch.multiplier) || 0
+    : multiplierTenths / 10;
+  const items = Array.isArray(batch.routineItems)
+    ? batch.routineItems.map(item => {
+      const delta = Number(item.delta) || 0;
+      return (item.title || item.itemId || '') + '(' + (delta > 0 ? '+' : '') + delta + ')';
+    }).join('、')
+    : '';
+  return [
+    occurredAt,
+    action === 'class_score_undo' ? '復原全班異動' : '全班異動入帳',
+    batch.batchId || batch.id || '',
+    batch.date || '',
+    batch.kind === 'routine_adjust' ? '臨時加減' : '打卡入帳',
+    items,
+    Number(batch.classDelta) || 0,
+    multiplier,
+    Number(batch.appliedCount) || 0,
+    joinList_(batch.excludedStudentIds, ', '),
+    joinList_(batch.excludedSeats, '、'),
+    batch.reverted ? '是' : '否'
+  ];
+}
+
+function clearDynamicTable_(sheet, startColumn, columnCount) {
+  const lastRow = lastNonEmptyRow_(sheet, startColumn);
+  if (lastRow > 1) {
+    sheet.getRange(2, startColumn, lastRow - 1, columnCount).clearContent();
+  }
+}
+
+function joinList_(value, separator) {
+  if (!Array.isArray(value)) return '';
+  return value.map(item => String(item || '').trim()).filter(Boolean).join(separator);
+}
+
 function lastNonEmptyRow_(sheet, column) {
-  const values = sheet.getRange(1, column, sheet.getMaxRows(), 1).getValues();
+  const maxRows = sheet.getMaxRows();
+  if (maxRows <= 0) return 0;
+  const values = sheet.getRange(1, column, maxRows, 1).getValues();
   for (let i = values.length - 1; i >= 0; i -= 1) {
     if (values[i][0] !== '') return i + 1;
   }
