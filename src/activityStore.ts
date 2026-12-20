@@ -1,5 +1,5 @@
 import { collection, doc, getDocs, limit, orderBy, query, runTransaction, serverTimestamp, startAfter, type Firestore, type QueryDocumentSnapshot } from 'firebase/firestore';
-import { newActivityRound, previewActivityInput, rankActivityGroups, type ActivityConfig, type ActivityRound, type ActivityInput } from './activityModel.ts';
+import { matchesActivitySettlementPreview, newActivityRound, previewActivityInput, rankActivityGroups, type ActivityConfig, type ActivityRound, type ActivityInput } from './activityModel.ts';
 import { addScore } from './classScoreMath.ts';
 import { scoreBalanceAfter } from './scoreBatches.ts';
 import { queueReadingBackup, readingBackupJob, type BackupJob, type BackupTarget } from './readingBackup.ts';
@@ -86,12 +86,11 @@ export function activityStore(db: Firestore, namespace: string, classId: string,
         const settlement = doc(snapshot.ref, 'settlements', roundId);
         if ((await tx.get(settlement)).exists()) return;
         const round = snapshot.data() as ActivityRound;
+        const groups = rankActivityGroups(round);
         if (round.status !== 'ready' || round.total < round.config.threshold ||
-          JSON.stringify(round.config.members) !== JSON.stringify(expected.config.members) ||
-          JSON.stringify(rankActivityGroups(round)) !== JSON.stringify(rankActivityGroups(expected))) {
+          !matchesActivitySettlementPreview(round, groups, expected)) {
           throw new Error('本輪排名或狀態已變更，請重新核對。');
         }
-        const groups = rankActivityGroups(round);
         const rewards = new Map(groups.map(group => [group.id, group.reward]));
         const recipients = Object.entries(round.config.members).filter(([, member]) => rewards.has(member.groupId)).map(([studentId, member]) => ({
           ...member, studentId, amount: rewards.get(member.groupId) ?? 0

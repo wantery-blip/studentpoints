@@ -75,3 +75,24 @@ export function rankActivityGroups(round: ActivityRound) {
     return { ...group, rank, reward: round.config.rewards[Math.min(rank - 1, 2)] };
   });
 }
+
+export function matchesActivitySettlementPreview(
+  round: ActivityRound,
+  groups: ReturnType<typeof rankActivityGroups>,
+  expected: ActivityRound
+) {
+  const members = Object.entries(round.config.members);
+  if (members.length !== Object.keys(expected.config.members).length ||
+    !members.every(([id, member]) => {
+      const preview = expected.config.members[id];
+      return preview?.groupId === member.groupId && preview.seat === member.seat &&
+        preview.name === member.name && preview.weight === member.weight;
+    })) return false;
+
+  const expectedGroups = new Map(rankActivityGroups(expected).map(group => [group.id, group]));
+  return groups.length === expectedGroups.size && groups.every(group => {
+    const preview = expectedGroups.get(group.id);
+    return preview?.name === group.name && preview.count === group.count && preview.total === group.total &&
+      preview.rank === group.rank && preview.reward === group.reward;
+  });
+}
