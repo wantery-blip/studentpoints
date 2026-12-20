@@ -31,6 +31,10 @@ function createMockSpreadsheetHarness() {
       getSheetId: () => id,
       getName: () => name,
       getMaxRows: () => maxRow,
+      getMaxColumns: () => maxCol,
+      insertColumnsAfter: (after, count) => { maxCol = after + count; },
+      insertRowsAfter: (after, count) => { maxRow = after + count; },
+      getLastColumn: () => sheet.getMaxFilledColumn(),
       getLastRow: () => {
         let highest = 0;
         for (const k of cells.keys()) {
@@ -80,6 +84,7 @@ function createMockSpreadsheetHarness() {
             }
             return range;
           },
+          setNumberFormat: () => range,
           setFontWeight: () => range,
           setBackground: () => range
         };
@@ -93,6 +98,7 @@ function createMockSpreadsheetHarness() {
 
   const context = {
     SpreadsheetApp: {
+      flush: () => {},
       openById: () => ({
         getSheets: () => sheets,
         insertSheet: (name) => {
@@ -103,11 +109,13 @@ function createMockSpreadsheetHarness() {
       })
     },
     PropertiesService: {
+      getScriptProperties: () => context.PropertiesService.getDocumentProperties(),
       getDocumentProperties: () => ({
         getProperty: (k) => properties.get(k) ?? null,
         setProperty: (k, v) => { properties.set(k, v); }
       })
     },
+    LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
     ContentService: {
       MimeType: { JSON: 'application/json' },
       createTextOutput: (text) => ({
@@ -125,6 +133,28 @@ function createMockSpreadsheetHarness() {
 
   return { post, sheets };
 }
+
+test('閱讀備份分區保留既有欄位，復原與重送更新原列', () => {
+  const { post, sheets } = createMockSpreadsheetHarness();
+  const base = { classId: 'class-reading', className: '閱讀班' };
+  assert.equal(post({ ...base, action: 'snapshot', students: [{ number: '01', name: '甲', points: 12 }] }).ok, true);
+  const sheet = sheets[1];
+  sheet.getRange(1, 52, 1, 1).setValues([['教師自訂欄位']]);
+  const payload = { ...base, action: 'reading_backup', block: 'events' };
+  const row = ['event-a', '2026-01-01', 'reading', 1, 'batch-a', '01', 'student-a', '=第一組', 2, 5, 10, '有效'];
+  const older = { ...payload, rows: [row], jobId: 'reading:events__round__batch-a', revision: '063900000000.000000001' };
+  const newer = { ...older, rows: [[...row.slice(0, -1), '已撤銷']], revision: '063900000000.000000002' };
+  for (const request of [older, newer, newer, older]) {
+    assert.deepEqual(post(request), { ok: true, count: 1, jobId: request.jobId, revision: request.revision });
+  }
+  assert.equal(sheet.getCell(1, 52), '教師自訂欄位');
+  assert.equal(sheet.getCell(9, 4), 12);
+  assert.equal(sheet.getCell(2, 54), 'event-a');
+  assert.equal(sheet.getCell(2, 59), '01');
+  assert.equal(sheet.getCell(2, 61), "'=第一組");
+  assert.equal(sheet.getCell(2, 65), '已撤銷');
+  assert.equal(sheet.getCell(3, 54), '');
+});
 
 test('Code.gs 缺少班級資料時回傳失敗且既有動作不寫入第 20 欄之後', () => {
   const { post, sheets } = createMockSpreadsheetHarness();

@@ -7,6 +7,9 @@ import { collection, deleteDoc, doc, getDoc, getDocs, increment, query, runTrans
 import { commitScoreChunk, scoreBatchChunks, undoScoreChunk } from '../src/scoreBatches.ts';
 import { classScoreRefs, createClassScoreStore } from '../src/classScoreStore.ts';
 import { taiwanDateKey } from '../src/classScoreMath.ts';
+import { activityStore } from '../src/activityStore.ts';
+import { finishReadingBackup, readingBackupJob } from '../src/readingBackup.ts';
+import { newActivityConfig, parseActivityInput, previewActivityInput, rankActivityGroups } from '../src/activityModel.ts';
 
 const projectId = 'class-points-rules-test';
 const namespace = 'default-app-id';
@@ -50,6 +53,168 @@ before(async () => {
   testEnv = await initializeTestEnvironment({ projectId, firestore: { rules } });
 });
 beforeEach(seed);
+
+test('閱讀同名次獎勵順延，平均分以組員數換算', () => {
+  const config = { ...newActivityConfig(), groups: { a: '甲', b: '乙', c: '丙' },
+    members: Object.fromEntries(['a','a','b','c'].map((groupId, i) => [String(i), { groupId }])) };
+  const totals = { a: 36, b: 36, c: 28 };
+  const round = { config, totals };
+  assert.deepEqual(rankActivityGroups(round).map(group => [group.rank, group.reward]), [[1,10],[1,10],[3,3]]);
+  assert.deepEqual(rankActivityGroups({ ...round, config: { ...config, ranking: 'average' } }).map(group => group.id), ['b','c','a']);
+});
+
+test('閱讀批次與結算可重試，復原與設定快照保持一致', async () => {
+  const db = teacherDb('teacher-a');
+  const store = activityStore(db, namespace, 'class-a', 'reading');
+  const config = {
+    ...newActivityConfig(), threshold: 10, groups: { a: '第一組' },
+    members: { 'student-a': { groupId: 'a', weight: 5, name: '甲', seat: '01' } }
+  };
+  await store.saveConfig(config);
+  const { roundId } = (await getDoc(store.activity)).data();
+  const roundRef = doc(store.rounds, roundId);
+  const settingsJob = readingBackupJob(store.activity, { block: 'settings', roundId });
+  assert.equal((await getDoc(settingsJob)).data().pending, true);
+  const student = doc(db, path('student_points', 'student-a'));
+  const input = parseActivityInput('座號,基礎分數\n01,2');
+  const preview = previewActivityInput(input, config, [{ id: 'student-a', studentNumber: '01' }]);
+  assert.equal(preview[0].amount, 10);
+  await store.importBatch(roundId, 'batch-a', input, preview);
+  const batchJob = readingBackupJob(store.activity, { block: 'events', roundId, batchId: 'batch-a' });
+  const firstRequest = (await getDoc(batchJob)).data().requestedAt;
+  await store.importBatch(roundId, 'batch-a', input, preview);
+  assert.ok((await getDoc(batchJob)).data().requestedAt.isEqual(firstRequest));
+  await finishReadingBackup(db, batchJob, firstRequest, 'network failure');
+  assert.equal((await getDoc(batchJob)).data().pending, true);
+  assert.equal((await getDoc(batchJob)).data().error, 'network failure');
+  assert.equal((await getDoc(student)).data().points, 3);
+  await store.saveConfig({ ...config, threshold: 50 });
+  assert.equal((await getDoc(roundRef)).data().config.threshold, 10);
+  await store.undoBatch(roundId, 'batch-a');
+  await store.undoBatch(roundId, 'batch-a');
+  await finishReadingBackup(db, batchJob, firstRequest, null);
+  const undoJob = (await getDoc(batchJob)).data();
+  assert.equal(undoJob.pending, true);
+  assert.equal(undoJob.error, null);
+  assert.ok(undoJob.requestedAt.valueOf() > firstRequest.valueOf());
+  await finishReadingBackup(db, batchJob, undoJob.requestedAt, null);
+  assert.equal((await getDoc(batchJob)).data().pending, false);
+  assert.ok((await getDoc(batchJob)).data().syncedAt);
+  assert.equal((await getDoc(roundRef)).data().total, 0);
+  await store.importBatch(roundId, 'batch-b', input, preview);
+  const ready = (await getDoc(roundRef)).data();
+  assert.equal(ready.status, 'ready');
+  assert.equal(rankActivityGroups(ready)[0].reward, 10);
+  await store.settle(roundId, 'legacy-a', ready);
+  await store.settle(roundId, 'legacy-a', ready);
+  const settlementJob = readingBackupJob(store.activity, { block: 'settlements', roundId });
+  const settlementRequest = (await getDoc(settlementJob)).data().requestedAt;
+  assert.equal((await getDoc(student)).data().points, 13);
+  await assertFails(deleteDoc(doc(db, path('point_history', `${roundId}-student-a`))));
+  await updateDoc(student, { points: 12, lastUpdate: serverTimestamp() });
+  await assert.rejects(store.reverseSettlement(roundId), /後續分數或兌換異動/);
+  assert.equal((await getDoc(student)).data().points, 12);
+  const settlement = await getDoc(doc(roundRef, 'settlements', roundId));
+  await updateDoc(student, { points: 13, lastUpdate: settlement.data().createdAt });
+  await store.reverseSettlement(roundId);
+  await store.reverseSettlement(roundId);
+  assert.ok((await getDoc(settlementJob)).data().requestedAt.valueOf() > settlementRequest.valueOf());
+  assert.equal((await getDoc(student)).data().points, 3);
+  await store.nextRound(roundId);
+  const next = (await getDoc(store.activity)).data().roundId;
+  assert.equal((await getDoc(doc(store.rounds, next))).data().config.threshold, 50);
+  assert.equal((await getDoc(doc(store.rounds, next))).data().total, 0);
+  const nextJob = readingBackupJob(store.activity, { block: 'settings', roundId: next });
+  assert.equal((await getDoc(nextJob)).data().pending, true);
+  await store.saveConfig({ ...config, members: {} });
+  const newSettings = (await getDoc(nextJob)).data().settings;
+  assert.deepEqual(newSettings.config.members, {});
+  assert.deepEqual(newSettings.previousMembers, ['student-a']);
+});
+
+test('閱讀結算接受欄位順序不同的同一預覽，仍拒絕實際變更', async () => {
+  const db = teacherDb('teacher-a');
+  const store = activityStore(db, namespace, 'class-a', 'reading');
+  const secondStudent = doc(db, path('student_points', 'student-a2'));
+  await testEnv.withSecurityRulesDisabled(async context => {
+    await setDoc(doc(context.firestore(), secondStudent.path), { name: '乙', studentNumber: '02', points: 4, performancePoints: 4, classId: 'class-a' });
+  });
+  const config = {
+    ...newActivityConfig(), threshold: 4, groups: { a: '甲組', b: '乙組' },
+    members: {
+      'student-a': { groupId: 'a', weight: 1, name: '甲', seat: '01' },
+      'student-a2': { groupId: 'b', weight: 1, name: '乙', seat: '02' }
+    }
+  };
+  await store.saveConfig(config);
+  const { roundId } = (await getDoc(store.activity)).data();
+  const roundRef = doc(store.rounds, roundId);
+  const input = parseActivityInput('01,2\n02,2');
+  const preview = previewActivityInput(input, config, [
+    { id: 'student-a', studentNumber: '01' }, { id: 'student-a2', studentNumber: '02' }
+  ]);
+  await store.importBatch(roundId, 'reordered-preview', input, preview);
+  const round = (await getDoc(roundRef)).data();
+  const reordered = {
+    ...round,
+    config: {
+      ...round.config,
+      groups: { b: '乙組', a: '甲組' },
+      members: {
+        'student-a2': { seat: '02', name: '乙', weight: 1, groupId: 'b' },
+        'student-a': { seat: '01', name: '甲', weight: 1, groupId: 'a' }
+      }
+    }
+  };
+  const changed = structuredClone(round);
+  changed.config.members['student-a'].weight = 2;
+  await assert.rejects(store.settle(roundId, 'legacy-a', changed), /排名或狀態已變更/);
+  const changedRanking = structuredClone(round);
+  changedRanking.totals.b = 1;
+  await assert.rejects(store.settle(roundId, 'legacy-a', changedRanking), /排名或狀態已變更/);
+  await store.settle(roundId, 'legacy-a', reordered);
+  await store.settle(roundId, 'legacy-a', reordered);
+  const settlement = (await getDoc(doc(roundRef, 'settlements', roundId))).data();
+  assert.deepEqual(settlement.groups.map(group => [group.rank, group.reward]), [[1, 10], [1, 10]]);
+  assert.equal((await getDoc(secondStudent)).data().points, 14);
+  assert.equal((await getDoc(doc(db, path('student_points', 'student-a')))).data().points, 13);
+});
+
+test('閱讀歷程只載入指定活動和輪次，每頁最多二十批', async () => {
+  const id = 'pagination-round';
+  await testEnv.withSecurityRulesDisabled(async context => {
+    const db = context.firestore();
+    const batch = writeBatch(db);
+    for (let i = 0; i < 23; i++) {
+      batch.set(doc(db, path('classes', 'class-a', 'activities', 'reading', 'rounds', id, 'batches', String(i))), { createdAt: new Date(1000 + i) });
+    }
+    batch.set(doc(db, path('classes', 'class-a', 'activities', 'other', 'rounds', id, 'batches', 'other')), { createdAt: new Date() });
+    await batch.commit();
+  });
+  const store = activityStore(teacherDb('teacher-a'), namespace, 'class-a', 'reading');
+  const first = await store.history(id);
+  const second = await store.history(id, first.docs[19]);
+  assert.equal(first.size, 20);
+  assert.deepEqual(second.docs.map(item => item.id), ['2', '1', '0']);
+});
+
+test('共同集點活動與輪次只開放班級所屬教師', async () => {
+  const owner = teacherDb('teacher-a');
+  for (const parts of [
+    ['activities', 'reading'],
+    ['activities', 'reading', 'backup_jobs', 'settings__round-a'],
+    ['activities', 'reading', 'rounds', 'round-a'],
+    ['activities', 'reading', 'rounds', 'round-a', 'batches', 'batch-a'],
+    ['activities', 'reading', 'rounds', 'round-a', 'settlements', 'settlement-a']
+  ]) {
+    const location = path('classes', 'class-a', ...parts);
+    await assertSucceeds(setDoc(doc(owner, location), { active: true }));
+    await assertFails(getDoc(doc(studentDb('student-a'), location)));
+    await assertFails(setDoc(doc(teacherDb('teacher-b'), location), { active: false }));
+    await assertFails(getDoc(doc(owner, path('classes', 'class-b', ...parts))));
+    await assertFails(deleteDoc(doc(owner, location)));
+  }
+});
 after(async () => { await testEnv.cleanup(); });
 
 test('全班原子入帳排除缺席，依實扣分復原並保留固定項目狀態', async () => {
