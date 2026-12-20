@@ -48,6 +48,7 @@ function doPost(e) {
       return json_({ ok: false, error: '缺少班級資料' });
     }
 
+    if (payload.action === 'reading_backup') return json_(writeReadingBackup_(payload));
     const sheet = getOrCreateClassSheet_(payload);
     ensureClassLayout_(sheet, payload);
     if (payload.action === 'score_log') {
@@ -71,6 +72,54 @@ function doPost(e) {
     console.error(error);
     return json_({ ok: false, error: String(error) });
   }
+}
+
+const READING_BLOCKS = {
+  settings: ['閱讀設定 ID','座號','學生 ID','組別','權重','活動 ID','有效輪次'],
+  events: ['閱讀事件 ID','日期時間','活動 ID','輪次','批次 ID','座號','學生 ID','組別','基礎分數','當時權重','換算分數','撤銷狀態'],
+  settlements: ['閱讀結算列 ID','結算時間','活動 ID','輪次','結算 ID','組別','組員快照','集點總分','名次','每人獎勵','結算狀態']
+};
+
+function writeReadingBackup_(payload) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const block = payload.block;
+    const headers = Object.prototype.hasOwnProperty.call(READING_BLOCKS, block) && READING_BLOCKS[block];
+    if (!headers || !Array.isArray(payload.rows) || payload.rows.length > 150 ||
+        payload.rows.some(row => !Array.isArray(row) || row.length !== headers.length ||
+          typeof row[0] !== 'string' || !/^[A-Za-z0-9_-]{1,250}$/.test(row[0]))) throw new Error('閱讀備份資料格式錯誤');
+    const sheet = getOrCreateClassSheet_(payload);
+    const properties = PropertiesService.getScriptProperties();
+    const prefix = 'reading:' + sheet.getSheetId() + ':' + block + ':';
+    let state = JSON.parse(properties.getProperty(prefix + 'layout') || 'null');
+    if (!state) {
+      const col = Math.max(51, sheet.getLastColumn() + 2);
+      const needed = col + headers.length - 1 - sheet.getMaxColumns();
+      if (needed > 0) sheet.insertColumnsAfter(sheet.getMaxColumns(), needed);
+      state = { col: col, next: 2 };
+      properties.setProperty(prefix + 'layout', JSON.stringify(state));
+    }
+    const heading = sheet.getRange(1, state.col, 1, headers.length);
+    const existing = heading.getValues()[0];
+    if (existing.some((cell, index) => cell !== '' && cell !== headers[index])) throw new Error('閱讀備份欄位已被占用');
+    heading.setValues([headers]);
+    payload.rows.forEach(row => {
+      const key = prefix + row[0];
+      let index = Number(properties.getProperty(key));
+      if (!index) {
+        index = state.next++;
+        properties.setProperty(prefix + 'layout', JSON.stringify(state));
+        properties.setProperty(key, String(index));
+      }
+      if (index > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), index - sheet.getMaxRows());
+      const range = sheet.getRange(index, state.col, 1, headers.length);
+      range.setNumberFormat('@');
+      range.setValues([row.map(value => typeof value === 'string' && /^[=+\-@]/.test(value) ? "'" + value : value)]);
+    });
+    SpreadsheetApp.flush();
+    return { ok: true, count: payload.rows.length };
+  } finally { lock.releaseLock(); }
 }
 
 function getOrCreateClassSheet_(payload) {
@@ -99,7 +148,7 @@ function ensureClassLayout_(sheet, payload) {
     const oldRows = oldLastRow > 1
       ? sheet.getRange(2, 1, oldLastRow - 1, LOG_HEADERS.length).getValues()
       : [];
-    sheet.clear();
+    sheet.getRange(1, 1, Math.max(oldLastRow, 1), LOG_HEADERS.length).clearContent();
     if (oldRows.length) {
       sheet.getRange(2, LOG_START_COLUMN, oldRows.length, LOG_HEADERS.length).setValues(oldRows);
     }

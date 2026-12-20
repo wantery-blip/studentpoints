@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, createContext, useContext } from 'react';
 import { createPortal } from 'react-dom';
 import ClassScorePage from './ClassScorePage';
+import ReadingPage from './ReadingPage';
 import ClassBoardView from './ClassBoardView';
 import { addScore, formatClassScore, taiwanDateKey, toTenths, fromTenths } from './classScoreMath';
 import { buildClassScoreBatchPayload, buildClassScoreSnapshotData, readClassScoreBackupSnapshot } from './classScoreBackup';
@@ -2759,6 +2760,10 @@ function Dashboard({ user, teacherId, onLogout }) {
                   className={`flex items-center rounded-md p-2 transition ${dashboardView === 'class' ? 'bg-white shadow text-indigo-600' : 'text-slate-500 hover:text-slate-700'}`}>
                   <School className="h-4 w-4" />
                 </button>
+                <button title="閱讀積分" aria-pressed={dashboardView === 'reading'} onClick={() => setDashboardView('reading')}
+                  className={`flex items-center gap-1 rounded-md p-2 text-sm font-bold ${dashboardView === 'reading' ? 'bg-white text-emerald-800 shadow' : 'text-slate-600'}`}>
+                  <BookOpen className="h-4 w-4" />閱讀積分
+                </button>
               </div>
               <button onClick={() => setShowBatchActionModal(true)} className="flex items-center gap-2 bg-pink-600 text-white px-3 py-2 rounded-lg hover:bg-pink-700 transition shadow-md text-sm font-medium">
                 <Zap className="w-4 h-4" />
@@ -2825,6 +2830,8 @@ function Dashboard({ user, teacherId, onLogout }) {
             <PlusCircle className="w-5 h-5" /> 建立第一個班級
           </button>
         </div>
+      ) : dashboardView === 'reading' ? (
+        <ReadingPage key={selectedClassId} db={db} namespace={appId} classId={selectedClassId} className={selectedClass?.name || ''} teacherId={teacherId} students={students} backupUrl={backupUrl} />
       ) : dashboardView === 'class' ? (
         <ClassScorePage key={selectedClassId} db={db} namespace={appId} classId={selectedClassId}
           students={students} normalizeSeat={normalizeSeatNumber} onBackupEvent={sendClassScoreBackup} />
@@ -5339,7 +5346,7 @@ function StudentRecordsView({
           ) : (
             <div className="space-y-2">
               {entries.map(entry => {
-                const canRevert = Boolean(onRevertEntry) && !['小組加扣分', '小組結算', '全班連動', DRAW_HISTORY_TYPE].includes(entry.type);
+                const canRevert = Boolean(onRevertEntry) && !['小組加扣分', '小組結算', '全班連動', '閱讀共同集點獎勵', DRAW_HISTORY_TYPE].includes(entry.type);
                 return (
                   <div key={entry.id} className="border border-slate-100 rounded-lg p-3 flex items-center gap-3">
                     <span className={`shrink-0 font-black text-lg ${entry.change >= 0 ? 'text-indigo-600' : 'text-red-500'}`}>

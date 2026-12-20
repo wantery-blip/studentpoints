@@ -161,6 +161,19 @@ service cloud.firestore {
           allow read, create, update: if ownsClass(classId);
         }
 
+        match /activities/{activityId} {
+          allow read, create, update: if ownsClass(classId);
+          match /rounds/{roundId} {
+            allow read, create, update: if ownsClass(classId);
+            match /batches/{batchId} {
+              allow read, create, update: if ownsClass(classId);
+            }
+            match /settlements/{settlementId} {
+              allow read, create, update: if ownsClass(classId);
+            }
+          }
+        }
+
         match /student_draws/{drawId} {
           function validCard(card) {
             return card is map && card.keys().hasOnly(['id','name','desc','imageFile','borderColor']) &&
@@ -273,6 +286,9 @@ service cloud.firestore {
 
       // 加扣分歷程：只允許所屬教師建立及讀取，學生帳號不可查看或變更行為紀錄。
       match /point_history/{historyId} {
+        function readingSettlement(classId, roundId) {
+          return /databases/$(database)/documents/artifacts/$(namespace)/public/data/classes/$(classId)/activities/reading/rounds/$(roundId)/settlements/$(roundId);
+        }
         allow get, list: if ownsClass(resource.data.classId);
         allow create: if ownsClass(request.resource.data.classId) &&
           isOwner(request.resource.data.teacherId) &&
@@ -290,6 +306,10 @@ service cloud.firestore {
           ((!request.resource.data.keys().hasAny(['source']) && request.resource.data.type != '全班連動') ||
             (request.resource.data.source == 'class_sync' && request.resource.data.type == '全班連動')) &&
           request.resource.data.eventId is string &&
+          (request.resource.data.type != '閱讀共同集點獎勵' ||
+            (historyId == request.resource.data.eventId + '-' + request.resource.data.studentId &&
+              getAfter(readingSettlement(request.resource.data.classId, request.resource.data.eventId)).data.createdAt == request.time &&
+              getAfter(readingSettlement(request.resource.data.classId, request.resource.data.eventId)).data.status == 'settled')) &&
           (request.resource.data.type != '兌點抽卡' ||
             getAfter(drawPath(request.resource.data.classId, historyId)).data.createdAt == request.time) &&
           (!request.resource.data.keys().hasAny(['groupId']) || request.resource.data.groupId is int ||
@@ -298,6 +318,9 @@ service cloud.firestore {
         allow update: if false;
         allow delete: if ownsClass(resource.data.classId) &&
           (resource.data.type != '兌點抽卡' || !existsAfter(drawPath(resource.data.classId, historyId))) &&
+          (resource.data.type != '閱讀共同集點獎勵' ||
+            (getAfter(readingSettlement(resource.data.classId, resource.data.eventId)).data.status == 'reversed' &&
+              getAfter(readingSettlement(resource.data.classId, resource.data.eventId)).data.reversedAt == request.time)) &&
           (resource.data.type != '全班連動' ||
             getAfter(/databases/$(database)/documents/artifacts/$(namespace)/public/data/classes/$(resource.data.classId)/class_score_batches/$(resource.data.eventId)).data.reverted == true);
       }
