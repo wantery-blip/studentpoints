@@ -1,7 +1,8 @@
-import { collection, doc, getDocFromServer, getDocs, limit, orderBy, query, runTransaction, serverTimestamp, startAfter, type Firestore, type QueryDocumentSnapshot } from 'firebase/firestore';
+import { collection, doc, getDocs, limit, orderBy, query, runTransaction, serverTimestamp, startAfter, type Firestore, type QueryDocumentSnapshot } from 'firebase/firestore';
 import { newActivityRound, previewActivityInput, rankActivityGroups, type ActivityConfig, type ActivityRound, type ActivityInput } from './activityModel.ts';
 import { addScore } from './classScoreMath.ts';
 import { scoreBalanceAfter } from './scoreBatches.ts';
+import { queueReadingBackup, readingBackupJob, type BackupJob, type BackupTarget } from './readingBackup.ts';
 
 export function activityStore(db: Firestore, namespace: string, classId: string, activityId: string) {
   const activity = doc(db, 'artifacts', namespace, 'public', 'data', 'classes', classId, 'activities', activityId);
@@ -17,12 +18,23 @@ export function activityStore(db: Firestore, namespace: string, classId: string,
   }
   return {
     activity, rounds,
-    async getRound(roundId: string) { return (await getDocFromServer(doc(rounds, roundId))).data() as ActivityRound | undefined; },
-    async getBatch(roundId: string, batchId: string) {
-      return (await getDocFromServer(doc(rounds, roundId, 'batches', batchId))).data();
-    },
-    async getSettlement(roundId: string) {
-      return (await getDocFromServer(doc(rounds, roundId, 'settlements', roundId))).data();
+    requestBackup(target: BackupTarget) {
+      return runTransaction(db, async tx => {
+        const ref = readingBackupJob(activity, target);
+        const prior = (await tx.get(ref)).data() as BackupJob | undefined;
+        if (prior?.pending) return;
+        const roundRef = doc(rounds, target.roundId);
+        const round = (await tx.get(roundRef)).data() as ActivityRound | undefined;
+        if (!round) throw new Error('找不到要備份的輪次。');
+        if (target.block === 'settings') {
+          queueReadingBackup(tx, ref, target, { config: round.config, number: round.number,
+            ...(prior?.settings?.previousMembers ? { previousMembers: prior.settings.previousMembers } : {}) });
+        } else {
+          const details = target.block === 'events' ? doc(roundRef, 'batches', target.batchId!) : doc(roundRef, 'settlements', target.roundId);
+          if (!(await tx.get(details)).exists()) throw new Error('找不到要備份的閱讀資料。');
+          queueReadingBackup(tx, ref, target);
+        }
+      });
     },
     async importBatch(roundId: string, batchId: string, input: ActivityInput[], expected: ReturnType<typeof previewActivityInput>) {
       return runTransaction(db, async tx => {
@@ -41,6 +53,8 @@ export function activityStore(db: Firestore, namespace: string, classId: string,
         tx.set(ref, { createdAt: serverTimestamp(), reverted: false,
           events: actual.map((row, index) => ({ ...row, eventId: `${batchId}-${index + 1}`, groupName: round.config.groups[row.groupId] })) });
         tx.update(snapshot.ref, { totals, total, status: total >= round.config.threshold ? 'ready' : 'open', started: true, batchCount: round.batchCount + 1 });
+        const target = { block: 'events', roundId, batchId } as const;
+        queueReadingBackup(tx, readingBackupJob(activity, target), target);
       });
     },
     async undoBatch(roundId: string, batchId: string) {
@@ -55,6 +69,8 @@ export function activityStore(db: Firestore, namespace: string, classId: string,
         for (const row of batch.data().events) { totals[row.groupId] = addScore(totals[row.groupId], -row.amount); total = addScore(total, -row.amount); }
         tx.update(batch.ref, { reverted: true, revertedAt: serverTimestamp() });
         tx.update(snapshot.ref, { totals, total, status: total >= round.config.threshold ? 'ready' : 'open', batchCount: round.batchCount - 1 });
+        const target = { block: 'events', roundId, batchId } as const;
+        queueReadingBackup(tx, readingBackupJob(activity, target), target);
       });
     },
     history(roundId: string, cursor?: QueryDocumentSnapshot) {
@@ -96,6 +112,8 @@ export function activityStore(db: Firestore, namespace: string, classId: string,
         }
         tx.set(settlement, { groups, recipients, status: 'settled', createdAt: timestamp });
         tx.update(snapshot.ref, { status: 'settled' });
+        const target = { block: 'settlements', roundId } as const;
+        queueReadingBackup(tx, readingBackupJob(activity, target), target);
       });
     },
     async reverseSettlement(roundId: string) {
@@ -121,6 +139,8 @@ export function activityStore(db: Firestore, namespace: string, classId: string,
         }
         tx.update(settlement.ref, { status: 'reversed', reversedAt: serverTimestamp() });
         tx.update(snapshot.ref, { status: 'reversed' });
+        const target = { block: 'settlements', roundId } as const;
+        queueReadingBackup(tx, readingBackupJob(activity, target), target);
       });
     },
     async nextRound(roundId: string) {
@@ -138,8 +158,19 @@ export function activityStore(db: Firestore, namespace: string, classId: string,
             ? [[student.id, { ...config.members[student.id], name: data.name, seat: String(data.studentNumber ?? '') }]] : [];
         }));
         const nextConfig = { ...config, members: currentMembers };
+        const stagedTarget = { block: 'settings', roundId: `${roundId}-next` } as const;
+        const stagedRef = readingBackupJob(activity, stagedTarget);
+        const staged = (await tx.get(stagedRef)).data() as BackupJob | undefined;
         tx.set(next, { ...newActivityRound(round.number + 1, nextConfig), createdAt: serverTimestamp() });
         tx.update(activity, { roundId: next.id, nextConfig });
+        const target = { block: 'settings', roundId: next.id } as const;
+        queueReadingBackup(tx, readingBackupJob(activity, target), target, { config: nextConfig, number: round.number + 1 });
+        if (staged?.settings) {
+          queueReadingBackup(tx, stagedRef, stagedTarget, { number: round.number + 1,
+            config: { ...nextConfig, members: {} }, previousMembers: Array.from(new Set([
+              ...Object.keys(staged.settings.config.members), ...(staged.settings.previousMembers ?? [])
+            ])) });
+        }
       });
     },
     async saveConfig(config: ActivityConfig) {
@@ -149,15 +180,27 @@ export function activityStore(db: Firestore, namespace: string, classId: string,
           const round = doc(rounds);
           tx.set(round, { ...newActivityRound(1, config), createdAt: serverTimestamp() });
           tx.set(activity, { roundId: round.id, nextConfig: config });
+          const target = { block: 'settings', roundId: round.id } as const;
+          queueReadingBackup(tx, readingBackupJob(activity, target), target, { config, number: 1 });
           return;
         }
         const current = await tx.get(doc(rounds, active.data().roundId));
         if (!current.exists()) throw new Error('找不到目前輪次。');
         const round = current.data() as ActivityRound;
-        if (round.status === 'open' && round.batchCount === 0 && !current.data().started) {
+        const appliesNow = round.status === 'open' && round.batchCount === 0 && !round.started;
+        const target = { block: 'settings', roundId: appliesNow ? current.id : `${current.id}-next` } as const;
+        const jobRef = readingBackupJob(activity, target);
+        const prior = (await tx.get(jobRef)).data() as BackupJob | undefined;
+        const previousMembers = Array.from(new Set([
+          ...Object.keys(appliesNow ? round.config.members : {}),
+          ...Object.keys(prior?.settings?.config.members ?? {}),
+          ...(prior?.settings?.previousMembers ?? [])
+        ]));
+        if (appliesNow) {
           tx.update(current.ref, { config });
         }
         tx.update(activity, { nextConfig: config });
+        queueReadingBackup(tx, jobRef, target, { config, number: round.number + (appliesNow ? 0 : 1), previousMembers });
       });
     }
   };

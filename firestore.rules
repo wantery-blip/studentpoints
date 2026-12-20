@@ -163,6 +163,9 @@ service cloud.firestore {
 
         match /activities/{activityId} {
           allow read, create, update: if ownsClass(classId);
+          match /backup_jobs/{jobId} {
+            allow read, create, update: if ownsClass(classId);
+          }
           match /rounds/{roundId} {
             allow read, create, update: if ownsClass(classId);
             match /batches/{batchId} {

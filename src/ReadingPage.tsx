@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { doc, onSnapshot, type DocumentSnapshot, type Firestore, type QueryDocumentSnapshot } from 'firebase/firestore';
 import { Settings, X } from 'lucide-react';
 import { activityStore } from './activityStore';
+import { useReadingBackup } from './useReadingBackup';
 import { newActivityConfig, parseActivityInput, previewActivityInput, rankActivityGroups, READING_ACTIVITY, type ActivityConfig, type ActivityRound } from './activityModel';
 
 type Student = { id: string; name: string; studentNumber?: string | number };
@@ -26,7 +27,7 @@ export default function ReadingPage({ db, namespace, classId, className, teacher
   const [more, setMore] = useState(false);
   const [past, setPast] = useState<QueryDocumentSnapshot[] | null>(null);
   const [morePast, setMorePast] = useState(false);
-  const [notice, setNotice] = useState('');
+  const sync = useReadingBackup(db, store.activity, backupUrl.trim(), classId, className, teacherId);
   const fail = () => setError('無法讀取閱讀活動。請確認網路及測試環境的 Firestore 規則。');
   useEffect(() => onSnapshot(store.activity, snapshot => setActive(snapshot.exists() ? snapshot.data() as typeof active : null), fail), [store]);
   useEffect(() => {
@@ -53,37 +54,10 @@ export default function ReadingPage({ db, namespace, classId, className, teacher
       setMorePast(page.docs.length === 20);
     });
   }
-  async function backup(roundId: string, block: 'settings' | 'events' | 'settlements', batchId?: string) {
-    await run(async () => {
-      setNotice('');
-      const saved = await store.getRound(roundId);
-      if (!saved) throw new Error('找不到要備份的輪次。');
-      let rows: unknown[][];
-      if (block === 'settings') {
-        rows = Object.entries(saved.config.members).map(([id, member]) => [
-          `${roundId}-${id}`, member.seat, id, saved.config.groups[member.groupId], member.weight, READING_ACTIVITY, saved.number
-        ]);
-      } else if (block === 'events') {
-        const batch = await store.getBatch(roundId, batchId);
-        if (!batch) throw new Error('找不到要備份的批次。');
-        rows = batch.events.map(row => [row.eventId, batch.createdAt.toDate().toISOString(), READING_ACTIVITY,
-          saved.number, batchId, row.seat, row.studentId, row.groupName, row.base, row.weight, row.amount, batch.reverted ? '已撤銷' : '有效']);
-      } else {
-        const settlement = await store.getSettlement(roundId);
-        if (!settlement) throw new Error('找不到要備份的結算。');
-        rows = settlement.groups.map(group => [`${roundId}-${group.id}`, settlement.createdAt.toDate().toISOString(),
-          READING_ACTIVITY, saved.number, roundId, group.name, JSON.stringify(settlement.recipients.filter(member => member.groupId === group.id)),
-          group.total, group.rank, group.reward, settlement.status === 'reversed' ? '已撤銷' : '已發放']);
-      }
-      for (let start = 0; start < rows.length; start += 150) {
-        const response = await fetch(backupUrl, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
-          body: JSON.stringify({ action: 'reading_backup', classId, className, teacherId, block, rows: rows.slice(start, start + 150) }) });
-        const receipt = await response.json().catch(() => null);
-        if (!response.ok || receipt?.ok !== true || receipt.count !== Math.min(150, rows.length - start)) {
-          throw new Error(receipt?.error || '試算表未確認寫入，請檢查 Apps Script 部署後重試。');
-        }
-      }
-      setNotice(`試算表已確認備份 ${rows.length} 筆。`);
+  function backup(roundId: string, block: 'settings' | 'events' | 'settlements', batchId?: string) {
+    return run(async () => {
+      await store.requestBackup({ roundId, block, ...(batchId ? { batchId } : {}) });
+      sync.retry();
     });
   }
   async function loadHistory(append = false, roundId = active?.roundId) {
@@ -147,6 +121,14 @@ export default function ReadingPage({ db, namespace, classId, className, teacher
       </div>
       <p className="mt-3">第 {round?.number ?? 1} 輪　全班集點 {total}／{threshold} 分　{total >= threshold ? '已達標' : `尚差 ${threshold - total} 分`}</p>
       <progress className="mt-2 h-3 w-full accent-emerald-700" aria-label="全班閱讀進度" value={Math.min(total, threshold)} max={threshold} />
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <p role="status" className="text-sm">
+          {sync.syncing ? '🟡 同步中' : sync.unconfirmed ? '🔴 備份未確認'
+            : sync.pendingCount || !sync.lastSyncedAt ? '🟡 等待同步' : '🟢 已備份'}
+          {' ・ '}尚未同步 {sync.pendingCount} 筆{' ・ '}最後成功備份：{sync.lastSyncedAt?.toDate().toLocaleString('zh-TW') ?? '尚無紀錄'}
+        </p>
+        <button type="button" className={control} disabled={!backupUrl || !sync.pendingCount || sync.syncing} onClick={sync.retry}>手動補備份</button>
+      </div>
       <div className="mt-3 flex flex-wrap gap-2">
         <button className={control} disabled={busy || round?.status !== 'open'} onClick={() => { setShowImport(!showImport); setError(''); }}>批次匯入</button>
         <button className={control} disabled={busy || !active} onClick={() => history ? setHistory(null) : void loadHistory()}>歷程與復原</button>
@@ -242,7 +224,6 @@ export default function ReadingPage({ db, namespace, classId, className, teacher
       })}
     </div>
     {error && !draft && <p role="alert" className="text-red-700">{error}</p>}
-    {notice && <p role="status" className="text-emerald-800">{notice}</p>}
     {draft && <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4">
       <form role="dialog" aria-label="閱讀設定" aria-modal="true" onSubmit={save} className="max-h-[90vh] w-full max-w-3xl space-y-4 overflow-auto rounded-2xl bg-white p-5">
         <div className="flex items-center justify-between"><h3 className="text-lg font-bold">閱讀設定</h3>

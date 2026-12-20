@@ -8,6 +8,7 @@ import { commitScoreChunk, scoreBatchChunks, undoScoreChunk } from '../src/score
 import { classScoreRefs, createClassScoreStore } from '../src/classScoreStore.ts';
 import { taiwanDateKey } from '../src/classScoreMath.ts';
 import { activityStore } from '../src/activityStore.ts';
+import { finishReadingBackup, readingBackupJob } from '../src/readingBackup.ts';
 import { newActivityConfig, parseActivityInput, previewActivityInput, rankActivityGroups } from '../src/activityModel.ts';
 
 const projectId = 'class-points-rules-test';
@@ -72,17 +73,33 @@ test('閱讀批次與結算可重試，復原與設定快照保持一致', async
   await store.saveConfig(config);
   const { roundId } = (await getDoc(store.activity)).data();
   const roundRef = doc(store.rounds, roundId);
+  const settingsJob = readingBackupJob(store.activity, { block: 'settings', roundId });
+  assert.equal((await getDoc(settingsJob)).data().pending, true);
   const student = doc(db, path('student_points', 'student-a'));
   const input = parseActivityInput('座號,基礎分數\n01,2');
   const preview = previewActivityInput(input, config, [{ id: 'student-a', studentNumber: '01' }]);
   assert.equal(preview[0].amount, 10);
   await store.importBatch(roundId, 'batch-a', input, preview);
+  const batchJob = readingBackupJob(store.activity, { block: 'events', roundId, batchId: 'batch-a' });
+  const firstRequest = (await getDoc(batchJob)).data().requestedAt;
   await store.importBatch(roundId, 'batch-a', input, preview);
+  assert.ok((await getDoc(batchJob)).data().requestedAt.isEqual(firstRequest));
+  await finishReadingBackup(db, batchJob, firstRequest, 'network failure');
+  assert.equal((await getDoc(batchJob)).data().pending, true);
+  assert.equal((await getDoc(batchJob)).data().error, 'network failure');
   assert.equal((await getDoc(student)).data().points, 3);
   await store.saveConfig({ ...config, threshold: 50 });
   assert.equal((await getDoc(roundRef)).data().config.threshold, 10);
   await store.undoBatch(roundId, 'batch-a');
   await store.undoBatch(roundId, 'batch-a');
+  await finishReadingBackup(db, batchJob, firstRequest, null);
+  const undoJob = (await getDoc(batchJob)).data();
+  assert.equal(undoJob.pending, true);
+  assert.equal(undoJob.error, null);
+  assert.ok(undoJob.requestedAt.valueOf() > firstRequest.valueOf());
+  await finishReadingBackup(db, batchJob, undoJob.requestedAt, null);
+  assert.equal((await getDoc(batchJob)).data().pending, false);
+  assert.ok((await getDoc(batchJob)).data().syncedAt);
   assert.equal((await getDoc(roundRef)).data().total, 0);
   await store.importBatch(roundId, 'batch-b', input, preview);
   const ready = (await getDoc(roundRef)).data();
@@ -90,6 +107,8 @@ test('閱讀批次與結算可重試，復原與設定快照保持一致', async
   assert.equal(rankActivityGroups(ready)[0].reward, 10);
   await store.settle(roundId, 'legacy-a', ready);
   await store.settle(roundId, 'legacy-a', ready);
+  const settlementJob = readingBackupJob(store.activity, { block: 'settlements', roundId });
+  const settlementRequest = (await getDoc(settlementJob)).data().requestedAt;
   assert.equal((await getDoc(student)).data().points, 13);
   await assertFails(deleteDoc(doc(db, path('point_history', `${roundId}-student-a`))));
   await updateDoc(student, { points: 12, lastUpdate: serverTimestamp() });
@@ -99,11 +118,18 @@ test('閱讀批次與結算可重試，復原與設定快照保持一致', async
   await updateDoc(student, { points: 13, lastUpdate: settlement.data().createdAt });
   await store.reverseSettlement(roundId);
   await store.reverseSettlement(roundId);
+  assert.ok((await getDoc(settlementJob)).data().requestedAt.valueOf() > settlementRequest.valueOf());
   assert.equal((await getDoc(student)).data().points, 3);
   await store.nextRound(roundId);
   const next = (await getDoc(store.activity)).data().roundId;
   assert.equal((await getDoc(doc(store.rounds, next))).data().config.threshold, 50);
   assert.equal((await getDoc(doc(store.rounds, next))).data().total, 0);
+  const nextJob = readingBackupJob(store.activity, { block: 'settings', roundId: next });
+  assert.equal((await getDoc(nextJob)).data().pending, true);
+  await store.saveConfig({ ...config, members: {} });
+  const newSettings = (await getDoc(nextJob)).data().settings;
+  assert.deepEqual(newSettings.config.members, {});
+  assert.deepEqual(newSettings.previousMembers, ['student-a']);
 });
 
 test('閱讀歷程只載入指定活動和輪次，每頁最多二十批', async () => {
@@ -128,6 +154,7 @@ test('共同集點活動與輪次只開放班級所屬教師', async () => {
   const owner = teacherDb('teacher-a');
   for (const parts of [
     ['activities', 'reading'],
+    ['activities', 'reading', 'backup_jobs', 'settings__round-a'],
     ['activities', 'reading', 'rounds', 'round-a'],
     ['activities', 'reading', 'rounds', 'round-a', 'batches', 'batch-a'],
     ['activities', 'reading', 'rounds', 'round-a', 'settlements', 'settlement-a']

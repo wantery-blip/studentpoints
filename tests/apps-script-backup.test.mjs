@@ -142,8 +142,11 @@ test('閱讀備份分區保留既有欄位，復原與重送更新原列', () =>
   sheet.getRange(1, 52, 1, 1).setValues([['教師自訂欄位']]);
   const payload = { ...base, action: 'reading_backup', block: 'events' };
   const row = ['event-a', '2026-01-01', 'reading', 1, 'batch-a', '01', 'student-a', '=第一組', 2, 5, 10, '有效'];
-  assert.deepEqual(post({ ...payload, rows: [row] }), { ok: true, count: 1 });
-  assert.deepEqual(post({ ...payload, rows: [[...row.slice(0, -1), '已撤銷']] }), { ok: true, count: 1 });
+  const older = { ...payload, rows: [row], jobId: 'reading:events__round__batch-a', revision: '063900000000.000000001' };
+  const newer = { ...older, rows: [[...row.slice(0, -1), '已撤銷']], revision: '063900000000.000000002' };
+  for (const request of [older, newer, newer, older]) {
+    assert.deepEqual(post(request), { ok: true, count: 1, jobId: request.jobId, revision: request.revision });
+  }
   assert.equal(sheet.getCell(1, 52), '教師自訂欄位');
   assert.equal(sheet.getCell(9, 4), 12);
   assert.equal(sheet.getCell(2, 54), 'event-a');

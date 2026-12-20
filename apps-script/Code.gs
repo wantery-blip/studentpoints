@@ -86,12 +86,20 @@ function writeReadingBackup_(payload) {
   try {
     const block = payload.block;
     const headers = Object.prototype.hasOwnProperty.call(READING_BLOCKS, block) && READING_BLOCKS[block];
-    if (!headers || !Array.isArray(payload.rows) || payload.rows.length > 150 ||
+    const jobId = payload.jobId;
+    const revision = payload.revision;
+    if (!headers || typeof jobId !== 'string' || !/^[A-Za-z0-9_:-]{1,400}$/.test(jobId) ||
+        typeof revision !== 'string' || !/^\d{12}\.\d{9}$/.test(revision) ||
+        !Array.isArray(payload.rows) || payload.rows.length > 150 ||
         payload.rows.some(row => !Array.isArray(row) || row.length !== headers.length ||
           typeof row[0] !== 'string' || !/^[A-Za-z0-9_-]{1,250}$/.test(row[0]))) throw new Error('閱讀備份資料格式錯誤');
     const sheet = getOrCreateClassSheet_(payload);
     const properties = PropertiesService.getScriptProperties();
     const prefix = 'reading:' + sheet.getSheetId() + ':' + block + ':';
+    const revisionKey = prefix + 'revision:' + jobId;
+    const previousRevision = properties.getProperty(revisionKey);
+    const receipt = { ok: true, count: payload.rows.length, jobId: jobId, revision: revision };
+    if (previousRevision && previousRevision > revision) return receipt;
     let state = JSON.parse(properties.getProperty(prefix + 'layout') || 'null');
     if (!state) {
       const col = Math.max(51, sheet.getLastColumn() + 2);
@@ -103,6 +111,8 @@ function writeReadingBackup_(payload) {
     const heading = sheet.getRange(1, state.col, 1, headers.length);
     const existing = heading.getValues()[0];
     if (existing.some((cell, index) => cell !== '' && cell !== headers[index])) throw new Error('閱讀備份欄位已被占用');
+    // Reserve the revision before writes so delayed requests cannot roll back a partial update.
+    properties.setProperty(revisionKey, revision);
     heading.setValues([headers]);
     payload.rows.forEach(row => {
       const key = prefix + row[0];
@@ -115,10 +125,10 @@ function writeReadingBackup_(payload) {
       if (index > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), index - sheet.getMaxRows());
       const range = sheet.getRange(index, state.col, 1, headers.length);
       range.setNumberFormat('@');
-      range.setValues([row.map(value => typeof value === 'string' && /^[=+\-@]/.test(value) ? "'" + value : value)]);
+      range.setValues([row.map(value => typeof value === 'string' && /^[=+\-@]/.test(value) ? "'" + value : value ?? '')]);
     });
     SpreadsheetApp.flush();
-    return { ok: true, count: payload.rows.length };
+    return receipt;
   } finally { lock.releaseLock(); }
 }
 
