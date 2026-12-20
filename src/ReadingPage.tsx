@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { doc, onSnapshot, type Firestore, type QueryDocumentSnapshot } from 'firebase/firestore';
+import { doc, onSnapshot, type DocumentSnapshot, type Firestore, type QueryDocumentSnapshot } from 'firebase/firestore';
 import { Settings, X } from 'lucide-react';
 import { activityStore } from './activityStore';
 import { newActivityConfig, parseActivityInput, previewActivityInput, rankActivityGroups, READING_ACTIVITY, type ActivityConfig, type ActivityRound } from './activityModel';
@@ -12,7 +12,7 @@ export default function ReadingPage({ db, namespace, classId, className, teacher
 }) {
   const store = useMemo(() => activityStore(db, namespace, classId, READING_ACTIVITY), [db, namespace, classId]);
   const [active, setActive] = useState<{ roundId: string; nextConfig: ActivityConfig } | null | undefined>(undefined);
-  const [round, setRound] = useState<ActivityRound | null>(null);
+  const [roundSnapshot, setRoundSnapshot] = useState<DocumentSnapshot | null>(null);
   const [draft, setDraft] = useState<ActivityConfig | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -31,8 +31,11 @@ export default function ReadingPage({ db, namespace, classId, className, teacher
   useEffect(() => onSnapshot(store.activity, snapshot => setActive(snapshot.exists() ? snapshot.data() as typeof active : null), fail), [store]);
   useEffect(() => {
     if (!active?.roundId) return;
-    return onSnapshot(doc(store.rounds, active.roundId), snapshot => setRound(snapshot.exists() ? snapshot.data() as ActivityRound : null), fail);
+    return onSnapshot(doc(store.rounds, active.roundId), setRoundSnapshot, fail);
   }, [store, active?.roundId]);
+  const round = roundSnapshot?.id === active?.roundId && roundSnapshot?.exists()
+    ? roundSnapshot.data() as ActivityRound
+    : null;
   const rankings = round ? rankActivityGroups(round) : [];
   const threshold = round?.config.threshold ?? 100;
   const total = round?.total ?? 0;
@@ -172,7 +175,7 @@ export default function ReadingPage({ db, namespace, classId, className, teacher
     {past && <section className="space-y-2 rounded-xl border bg-white p-4">
       <h3 className="font-bold">歷屆輪次</h3>
       {past.map(item => {
-        const previous = item.data() as ActivityRound;
+        const previous = round && item.id === active?.roundId ? round : item.data() as ActivityRound;
         const status = { open: '集點中', ready: '待結算', settled: '已發放', reversed: '已撤銷' }[previous.status];
         return <details key={item.id} className="rounded border p-2"><summary>第 {previous.number} 輪 · {previous.total} 分 · {status}</summary>
           {rankActivityGroups(previous).map(group => <p key={group.id} className="text-sm">{group.name} · 第 {group.rank} 名 · {group.total} 分 · 每人獎勵 {group.reward} 分</p>)}
