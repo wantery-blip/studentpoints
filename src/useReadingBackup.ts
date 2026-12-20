@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { limit, onSnapshot, orderBy, query, where, type DocumentReference, type Firestore, type QueryDocumentSnapshot, type Timestamp } from 'firebase/firestore';
 import { finishReadingBackup, readingBackupJobs, sendReadingBackup, type BackupJob } from './readingBackup';
 
+const BACKUP_RETRY_DELAY_MS = 15000;
+
 export function useReadingBackup(db: Firestore, activity: DocumentReference, url: string,
   classId: string, className: string, teacherId: string) {
   const jobsRef = useMemo(() => readingBackupJobs(activity), [activity]);
@@ -42,6 +44,13 @@ export function useReadingBackup(db: Firestore, activity: DocumentReference, url
       if (!ids.has(id)) attempted.current.delete(id);
     }
   }, [pending]);
+
+  useEffect(() => {
+    if (!url || !className || !teacherId || !pending.length || syncing) return;
+    if (!failed && !pending.some(item => item.data().error)) return;
+    const timer = window.setTimeout(() => setRetry(value => value + 1), BACKUP_RETRY_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [url, className, teacherId, pending, syncing, failed, retry]);
 
   useEffect(() => {
     if (!url || !className || !teacherId || !navigator.onLine || inFlight.current) return;
