@@ -32,13 +32,6 @@ export function scoreBatchChunks<T extends { studentId: string }>(entries: T[], 
 
 const pointValue = (value: unknown) => Number.isFinite(Number(value)) ? Number(value) : 0;
 
-export function scoreBalanceAfter(student: { points?: unknown; performancePoints?: unknown }, change: number) {
-  const base = pointValue(student.points);
-  const performance = pointValue(student.performancePoints ?? base);
-  if (!Number.isFinite(base + change) || !Number.isFinite(performance + change)) throw new Error('加總分數超出可用範圍');
-  return { points: addScore(base, change), performancePoints: addScore(performance, change) };
-}
-
 export async function commitScoreChunk(
   db: Firestore, appId: string, classId: string, teacherId: string, eventId: string, type: string,
   chunk: Array<ScoreEntry & { reason: string }>
@@ -56,9 +49,15 @@ export async function commitScoreChunk(
     for (const [id, total] of totals) {
       const snapshot = students.get(id);
       const student = snapshot?.data();
+      const base = pointValue(student?.points);
+      const performance = student?.performancePoints;
       if (!student || student.classId !== classId) throw new Error('學生已離開此班級');
+      if (!Number.isFinite(base + total.change) || !Number.isFinite(pointValue(performance ?? base) + total.change)) {
+        throw new Error('加總分數超出可用範圍');
+      }
       tx.update(snapshot.ref, {
-        ...scoreBalanceAfter(student, total.change),
+        points: addScore(base, total.change),
+        performancePoints: addScore(pointValue(performance ?? base), total.change),
         lastReason: total.reason,
         lastUpdate: serverTimestamp()
       });
