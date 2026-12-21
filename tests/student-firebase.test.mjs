@@ -47,6 +47,30 @@ test('Firestore-backed lookup isolates standings, history and draw records', {
     topFive: [{ rank: 1, points: 30 }, { rank: 2, points: 25 }], growthThresholds: [], showRewardGuide: true
   });
   const session = await lookup.authenticatedStudent(token);
+  const reading = store.data.collection('classes').doc('room').collection('activities').doc('reading');
+  await reading.set({ roundId: 'one' });
+  await reading.collection('rounds').doc('one').set({
+    number: 1, total: 22, totals: { a: 7, b: 15 }, originalPoints: { one: 3, two: 15 },
+    config: { threshold: 100, groups: { a: '甲組', b: '乙組' }, members: {
+      one: { groupId: 'a', seat: '1', weight: 2 }, two: { groupId: 'b', seat: '2', weight: 1 },
+      ghost: { groupId: 'a', seat: '3', weight: 4 }
+    } }
+  });
+  const readingTotals = { round: 1, points: 3, classTotal: 22, threshold: 100, groupName: '甲組', groupTotal: 7,
+    groups: [{ name: '甲組', total: 7, own: true }, { name: '乙組', total: 15, own: false }] };
+  assert.deepEqual((await lookup.standing(token)).reading, { ...readingTotals, members: [{ seat: '1', points: 3, self: true }] });
+  await reading.update({ studentDetails: 'hidden' });
+  assert.deepEqual((await lookup.standing(token)).reading, readingTotals);
+  await reading.update({ studentDetails: 'weights' });
+  assert.deepEqual((await lookup.standing(token)).reading, { ...readingTotals, members: [{ seat: '1', points: 3, self: true, weight: 2 }] });
+  const firstRound = (await reading.collection('rounds').doc('one').get()).data();
+  await reading.collection('rounds').doc('two').set({ ...firstRound, number: 2, total: 0, totals: {}, originalPoints: {} });
+  await reading.update({ roundId: 'two' });
+  assert.deepEqual((await lookup.standing(token)).reading, {
+    ...readingTotals, round: 2, points: 0, classTotal: 0, groupTotal: 0,
+    groups: readingTotals.groups.map(group => ({ ...group, total: 0 })),
+    members: [{ seat: '1', points: 0, self: true, weight: 2 }]
+  });
   assert.deepEqual(await store.rewardGuide(session.classId), {
     cards: [{ name: '點歌 DJ 卡', desc: '選歌', imageKey: 'dj_song', imageFile: '' }]
   });
