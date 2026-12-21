@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronDown, ExternalLink } from 'lucide-react';
+import { ExternalLink } from 'lucide-react';
 
 const configuredApi = import.meta.env.VITE_STUDENT_API_URL?.replace(/\/+$/, '');
 export const studentApiUrl = configuredApi || (import.meta.env.DEV ? 'http://127.0.0.1:8787' : '');
@@ -17,9 +17,6 @@ export async function requestStudentApi(action: string, body: object = {}, token
 }
 
 type Standing = {
-  reading?: { round: number; points: number; groupName: string; groupTotal: number; classTotal: number;
-    threshold?: number; groups?: { name: string; total: number; own: boolean }[];
-    members?: { seat: string; points: number; self?: boolean; weight?: number }[] };
   name: string; studentNumber: string; rank: number; availablePoints: number; performanceTotal: number;
   growthThresholds?: number[];
   showRewardGuide?: boolean;
@@ -30,54 +27,12 @@ type Guide = 'growth' | 'rewards';
 const guideSessionKey = 'studentpoints.guide-session';
 const formatPoints = new Intl.NumberFormat('zh-TW', { maximumFractionDigits: 2 }).format;
 
-function StudentReadingProgress({ standing }: { standing: Standing }) {
-  const reading = standing.reading;
-  const [expanded, setExpanded] = useState(false);
-  if (!reading) return <section className="student-reading-panel"><h2>閱讀進度</h2><p>本班目前沒有閱讀輪次。</p></section>;
-  const percentage = reading.threshold ? Math.round(reading.classTotal / reading.threshold * 100) : null;
-  const hasMembers = Boolean(reading.members?.length);
-  return <section className="student-reading-progress" aria-label="閱讀進度">
-    <div className="student-reading-panel">
-      <div className="student-reading-heading">
-        <h2>閱讀進度・第 {reading.round} 輪</h2>
-        <p>全班集點 <strong>{formatPoints(reading.classTotal)}{reading.threshold ? `／${formatPoints(reading.threshold)}（${percentage}%）` : ''}</strong></p>
-      </div>
-      {reading.threshold && <progress aria-label="全班閱讀進度" max={reading.threshold} value={Math.min(reading.classTotal, reading.threshold)} />}
-    </div>
-    <div className="student-reading-panel student-reading-heading">
-      <h3>閱讀積分</h3><p>{standing.studentNumber} 號　{standing.name}</p>
-    </div>
-    <div className="student-reading-scores">
-      <div className="student-reading-panel student-reading-score">
-        <h3>我的閱讀積分</h3><p><strong>{formatPoints(reading.points)}</strong> 分</p>
-      </div>
-      <div className="student-reading-panel student-reading-score">
-        {hasMembers ? <button type="button" aria-controls="student-reading-members" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
-          {reading.groupName}合計 <ChevronDown size={18} aria-hidden="true" />
-        </button> : <h3>{reading.groupName ? `${reading.groupName}合計` : '尚未分組'}</h3>}
-        <p><strong>{formatPoints(reading.groupTotal)}</strong> 分</p>
-      </div>
-    </div>
-    {hasMembers && expanded && <div id="student-reading-members" className="student-reading-panel">
-      <h3>本組組員原始閱讀積分</h3>
-      <ul className="student-reading-members">{reading.members?.map(member =>
-        <li key={member.seat}><span>{member.seat} 號 {member.self && <span className="reading-badge">我</span>}</span>
-          <strong>{formatPoints(member.points)} 分</strong>{member.weight !== undefined && <span>權重 ×{member.weight}</span>}</li>)}</ul>
-    </div>}
-    {!!reading.groups?.length && <div className="student-reading-panel">
-      <h3>各組加權積分</h3>
-      <ul className="student-reading-groups">{reading.groups.map(group =>
-        <li key={group.name} data-own={group.own}><span>{group.name}</span><strong>{formatPoints(group.total)} 分</strong></li>)}</ul>
-    </div>}
-  </section>;
-}
-
 export function StudentLookup({ onBack, growthFor, renderGrowth, renderRewards, renderRecords }: {
   onBack: () => void;
   growthFor: (standing: Standing) => { name: string; image: string };
   renderGrowth: (standing: Standing, onBack: () => void) => React.ReactNode;
   renderRewards: (cards: RewardCard[] | null, onBack: () => void) => React.ReactNode;
-  renderRecords?: (session: string, standing: Standing, onOpen: () => void, selected: boolean) => React.ReactNode;
+  renderRecords?: (session: string, standing: Standing) => React.ReactNode;
 }) {
   const [access, setAccess] = useState<{ token: string; standing: Standing } | null>(null);
   const [guide] = useState(() => new URLSearchParams(window.location.search).get('guide'));
@@ -87,31 +42,6 @@ export function StudentLookup({ onBack, growthFor, renderGrowth, renderRewards, 
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [section, setSection] = useState<'records' | 'reading'>('records');
-  const [readingError, setReadingError] = useState('');
-  const token = access?.token;
-  useEffect(() => {
-    if (!token || section !== 'reading') return;
-    let active = true;
-    let refreshing = false;
-    const refresh = async () => {
-      if (refreshing || document.hidden) return;
-      refreshing = true;
-      try {
-        const standing: Standing = await requestStudentApi('standing', {}, token);
-        if (active) {
-          setAccess(current => current?.token === token ? { token, standing } : current);
-          setReadingError('');
-        }
-      } catch {
-        if (active) setReadingError('目前無法更新閱讀進度。');
-      } finally { refreshing = false; }
-    };
-    void refresh();
-    const timer = window.setInterval(refresh, 15000);
-    document.addEventListener('visibilitychange', refresh);
-    return () => { active = false; window.clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
-  }, [section, token]);
 
   useEffect(() => {
     if (guide !== 'growth' && guide !== 'rewards') return;
@@ -143,8 +73,6 @@ export function StudentLookup({ onBack, growthFor, renderGrowth, renderRewards, 
 
   const closeAccess = () => {
     setAccess(null);
-    setSection('records');
-    setReadingError('');
     if (!guideChannel.current) return;
     const channel = new BroadcastChannel(guideChannel.current);
     channel.postMessage('close');
@@ -223,17 +151,13 @@ export function StudentLookup({ onBack, growthFor, renderGrowth, renderRewards, 
   </form>;
   if (access && growth) {
     const { standing } = access;
-    return <main className="student-lookup min-h-screen px-4 py-6 sm:px-8 sm:py-10">
+    return <main className="min-h-screen bg-[#eff5f0] px-4 py-6 text-[#153b29] sm:px-8 sm:py-10">
       <div className="mx-auto max-w-5xl space-y-6">
         <header className="flex items-center justify-between gap-3 border-b-2 border-emerald-200 pb-4">
           <h1 className="text-2xl font-black sm:text-4xl">學生個人查詢</h1>
           <button type="button" disabled={busy} onClick={() => { closeAccess(); setError(''); }}
-            className="reading-primary">登出</button>
+            className="rounded-lg bg-emerald-900 px-4 py-2 font-bold text-white">登出</button>
         </header>
-        {section === 'reading' ? <>
-          <StudentReadingProgress key={standing.reading?.round} standing={standing} />
-          {readingError && <p role="status" className="text-sm">{readingError}</p>}
-        </> : <>
         <section className="grid items-center gap-4 rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] sm:p-7">
           <div className="min-w-0 space-y-4">
             <div className="flex flex-wrap items-center gap-3">
@@ -253,6 +177,15 @@ export function StudentLookup({ onBack, growthFor, renderGrowth, renderRewards, 
           </div>
           <img className="mx-auto h-40 w-full object-contain sm:h-56" src={growth.image} alt={growth.name} />
         </section>
+        <div className={`grid gap-2 ${standing.showRewardGuide === false ? 'sm:grid-cols-2' : 'sm:grid-cols-3'}`}>
+          {renderRecords?.(access.token, standing)}
+          {([['growth', '成長圖鑑'], ['rewards', '獎卡說明']] as const).filter(([page]) => page === 'growth' || standing.showRewardGuide !== false).map(([page, label]) =>
+            <button key={page} type="button" onClick={() => openGuide(page)} aria-label={`${label}（在新分頁開啟）`}
+              className="flex items-center justify-center gap-2 rounded-xl border border-emerald-900 bg-white px-4 py-2.5 font-bold hover:bg-emerald-50">
+              {label}<ExternalLink className="h-4 w-4" aria-hidden="true" />
+            </button>
+          )}
+        </div>
         <section aria-labelledby="student-top-five" className="space-y-3 border-y-2 border-emerald-200 py-4">
           <h2 id="student-top-five" className="text-xl font-black sm:text-2xl">累積表現前五名</h2>
           {standing.topFive?.length ? <ol className="grid grid-cols-2 gap-2 sm:grid-cols-5">
@@ -262,17 +195,8 @@ export function StudentLookup({ onBack, growthFor, renderGrowth, renderRewards, 
             </li>)}
           </ol> : <p className="text-sm text-slate-600">目前沒有可顯示的排名。</p>}
         </section>
-        </>}
-        <nav aria-label="學生個人查詢導覽" className="student-lookup-nav">
-          {renderRecords?.(access.token, standing, () => setSection('records'), section === 'records')}
-          <button type="button" className="reading-button" aria-pressed={section === 'reading'} onClick={() => setSection('reading')}>閱讀進度</button>
-          {([['growth', '成長圖鑑'], ['rewards', '獎卡說明']] as const).filter(([page]) => page === 'growth' || standing.showRewardGuide !== false).map(([page, label]) =>
-            <button key={page} type="button" onClick={() => openGuide(page)} aria-label={`${label}（在新分頁開啟）`} className="reading-button">
-              {label}<ExternalLink className="h-4 w-4" aria-hidden="true" />
-            </button>)}
-        </nav>
         <details className="rounded-xl border border-emerald-200 bg-white px-4 py-3">
-          <summary className="cursor-pointer font-bold">更換查詢碼</summary>
+          <summary className="cursor-pointer font-bold">更改專屬查詢碼</summary>
           <div className="pt-4">{form}</div>
         </details>
         {error && <p className="text-sm text-red-700" role="alert">{error}</p>}

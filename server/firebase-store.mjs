@@ -18,47 +18,6 @@ export function firebaseStore(db, namespace) {
   }
   return {
     data,
-    async readingStanding(classId, studentId) {
-      return db.runTransaction(async tx => {
-        const classRef = data.collection('classes').doc(classId);
-        const activityRef = classRef.collection('activities').doc('reading');
-        const student = (await tx.get(data.collection('student_points').doc(studentId))).data();
-        if (student?.classId !== classId) return null;
-        const activity = (await tx.get(activityRef)).data();
-        if (!activity?.roundId) return null;
-        const roundRef = activityRef.collection('rounds').doc(activity.roundId);
-        const round = (await tx.get(roundRef)).data();
-        if (!round) return null;
-        const member = round.config.members[studentId];
-        const groupId = member && Object.hasOwn(round.config.groups, member.groupId) ? member.groupId : '';
-        let points = round.originalPoints;
-        if (!points) {
-          points = {};
-          for (const batch of (await tx.get(roundRef.collection('batches'))).docs) {
-            const { events, reverted } = batch.data();
-            if (reverted) continue;
-            for (const row of events) points[row.studentId] = Math.round(((points[row.studentId] ?? 0) + row.base) * 10) / 10;
-          }
-        }
-        const groups = Object.entries(round.config.groups).map(([id, name]) => ({
-          name, total: round.totals[id] ?? 0, own: id === groupId
-        }));
-        const classTotal = groups.reduce((total, group) => total + Math.round(group.total * 10), 0) / 10;
-        const result = { round: round.number, points: points[studentId] ?? 0, classTotal, groups,
-          threshold: round.config.threshold,
-          groupName: groupId ? round.config.groups[groupId] ?? '' : '', groupTotal: groupId ? round.totals[groupId] ?? 0 : 0 };
-        const visibility = activity.studentDetails ?? 'points';
-        if (groupId && ['points', 'weights'].includes(visibility)) {
-          const group = Object.entries(round.config.members).filter(([, item]) => item.groupId === groupId);
-          const current = await tx.getAll(...group.map(([id]) => data.collection('student_points').doc(id)));
-          result.members = group.flatMap(([id, item], index) => current[index].data()?.classId === classId
-            ? [{ seat: item.seat, points: points[id] ?? 0, self: id === studentId,
-              ...(visibility === 'weights' ? { weight: item.weight } : {}) }]
-            : []).sort((a, b) => a.seat.localeCompare(b.seat, 'zh-TW', { numeric: true }));
-        }
-        return result;
-      }, { readOnly: true });
-    },
     classroomStandings: readStandings,
     async growthSettings(classId) {
       const room = (await data.collection('classes').doc(classId).get()).data();

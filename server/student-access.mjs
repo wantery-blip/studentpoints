@@ -105,13 +105,11 @@ export function createStudentLookup({ store, sessions }) {
     if (!row) throw invalidLogin();
     const { name, studentNumber, availablePoints, performanceTotal, rank } = row;
     const topFive = standings.slice(0, 5).map(({ rank, performanceTotal }) => ({ rank, points: performanceTotal }));
-    const [{ growthThresholds }, showRewardGuide, reading] = await Promise.all([
+    const [{ growthThresholds }, showRewardGuide] = await Promise.all([
       store.growthSettings(session.classId),
-      store.showRewardGuide(session.classId),
-      store.readingStanding?.(session.classId, session.studentId)
+      store.showRewardGuide(session.classId)
     ]);
-    return { name, studentNumber, availablePoints, performanceTotal, rank, topFive, growthThresholds, showRewardGuide,
-      ...(reading ? { reading } : {}) };
+    return { name, studentNumber, availablePoints, performanceTotal, rank, topFive, growthThresholds, showRewardGuide };
   }
 
   return {
