@@ -6,8 +6,10 @@ import {
   evaluateWeeklyEligibility,
   nextConfigAfterSave,
   normalizeWeeklyRewardConfig,
+  splitWeeklyEligibilityColumns,
   taiwanWeekWindow,
   weekWindowFromId,
+  type WeeklyEligibilityRow,
   type WeeklyHistoryLike,
   type WeeklyRewardConfig,
   type WeeklyRewardMode,
@@ -179,6 +181,7 @@ export function WeeklyRewardSettingsPanel({
   const [histories, setHistories] = useState<WeeklyHistoryLike[]>([]);
   const [loadingHistories, setLoadingHistories] = useState(false);
   const [loadError, setLoadError] = useState('');
+  const [showOlderRuns, setShowOlderRuns] = useState(false);
 
   useEffect(() => {
     setEnabled(config.enabled);
@@ -215,6 +218,142 @@ export function WeeklyRewardSettingsPanel({
     () => [...runs].sort((a, b) => b.weekId.localeCompare(a.weekId)),
     [runs]
   );
+
+  const pendingRuns = useMemo(
+    () => sortedRuns.filter(run => run.status === 'pending'),
+    [sortedRuns]
+  );
+  const settledRuns = useMemo(
+    () => sortedRuns.filter(run => run.status !== 'pending'),
+    [sortedRuns]
+  );
+  const recentRuns = useMemo(
+    () => [...pendingRuns, ...settledRuns.slice(0, 4)],
+    [pendingRuns, settledRuns]
+  );
+  const olderRunsBySemester = useMemo(() => {
+    const older = settledRuns.slice(4);
+    const grouped = new Map<string, WeeklyRewardRun[]>();
+    for (const run of older) {
+      const key = run.semesterKey || '其他';
+      grouped.set(key, [...(grouped.get(key) ?? []), run]);
+    }
+    return [...grouped.entries()].sort((a, b) => b[0].localeCompare(a[0]));
+  }, [settledRuns]);
+  const olderRunCount = Math.max(0, settledRuns.length - 4);
+  const eligibilityColumns = useMemo(
+    () => splitWeeklyEligibilityColumns(currentEvaluation.rows),
+    [currentEvaluation.rows]
+  );
+
+  const renderEligibilityTable = (title: string, rows: WeeklyEligibilityRow[]) => (
+    <div className="overflow-hidden rounded-lg border border-slate-200">
+      <div className="flex items-center justify-between border-b border-slate-200 bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-700">
+        <span>{title}</span>
+        <span>{rows.filter(row => row.eligible).length}/{rows.length} 人符合</span>
+      </div>
+      {rows.length === 0 ? (
+        <p className="px-3 py-3 text-center text-xs text-slate-400">無名單</p>
+      ) : (
+        <table className="w-full text-left text-xs">
+          <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
+            <tr>
+              <th className="px-2.5 py-1.5">座號</th>
+              <th className="px-2.5 py-1.5">姓名</th>
+              <th className="px-2.5 py-1.5 text-right">目前資格</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100 bg-white">
+            {rows.map(row => (
+              <tr key={row.studentId}>
+                <td className="px-2.5 py-1.5 font-mono text-slate-700">{row.seat || '—'}</td>
+                <td className="px-2.5 py-1.5 font-bold text-slate-800">{row.name}</td>
+                <td className="px-2.5 py-1.5 text-right">
+                  {row.eligible ? (
+                    <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-100 px-1.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                      <CheckCircle2 className="h-3 w-3" /> 符合資格
+                    </span>
+                  ) : (
+                    <span className="rounded-full bg-rose-100 px-1.5 py-0.5 text-[11px] font-bold text-rose-800">
+                      扣分 {row.deductionCount} 次（{row.deductionTotal}）
+                    </span>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+
+  const renderRunItem = (run: WeeklyRewardRun) => {
+    const week = weekWindowFromId(run.weekId);
+    const badge = statusLabel(run.status);
+    const recipients = Array.isArray(run.recipients) ? run.recipients : [];
+    return (
+      <details
+        key={run.weekId}
+        open={run.status === 'pending'}
+        className="group rounded-xl border border-slate-200 bg-slate-50/60 text-xs sm:text-sm"
+      >
+        <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 px-3 py-2.5 font-bold text-slate-800 hover:bg-slate-100/80">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-slate-400 transition-transform group-open:rotate-90">▸</span>
+            <span>{week.label}</span>
+            <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[11px] font-mono text-slate-700">{run.semesterKey}</span>
+            <span className={`rounded-full border px-2 py-0.5 text-[11px] font-bold ${badge.className}`}>{badge.text}</span>
+          </div>
+          <span className="text-xs font-medium text-slate-500">{recipients.length} 人 ・ +{run.points} 分</span>
+        </summary>
+        <div className="space-y-2 border-t border-slate-200 bg-white/80 px-3 py-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-slate-600">
+              每人 <strong>+{run.points} 分</strong> ・ 獲獎 <strong>{recipients.length} 人</strong>（共 +{recipients.length * run.points} 分）・
+              方式：<strong>{run.mode === 'auto' ? '開啟網站後自動補發' : '手動發放'}</strong>
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              {run.status === 'pending' && (
+                <button
+                  type="button"
+                  onClick={() => onPreviewRun(run)}
+                  className="rounded-lg bg-amber-500 px-3 py-1 text-xs font-bold text-amber-950 hover:bg-amber-400"
+                >
+                  預覽並發放（{recipients.length} 人）
+                </button>
+              )}
+              {run.status === 'issued' && (
+                <button
+                  type="button"
+                  disabled={reversingWeekId === run.weekId}
+                  onClick={async () => {
+                    setReversingWeekId(run.weekId);
+                    try {
+                      await onReverseRun(run);
+                    } finally {
+                      setReversingWeekId('');
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-xs font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  {reversingWeekId === run.weekId ? '撤銷中…' : '撤銷發放'}
+                </button>
+              )}
+            </div>
+          </div>
+          <p className="text-xs text-slate-600">
+            獲獎名單：{recipients.length ? recipients.map(r => `${r.seat} ${r.name}`).join('、') : '—'}
+          </p>
+          <p className="text-[11px] text-slate-500">
+            {run.status === 'issued' ? `發放時間：${formatTimestamp(run.issuedAt)}` : ''}
+            {run.status === 'reversed' ? `發放時間：${formatTimestamp(run.issuedAt)} ｜ 撤銷時間：${formatTimestamp(run.reversedAt)}` : ''}
+            {run.status === 'pending' ? '尚未發放，點擊上方按鈕即可預覽並批次發放。' : ''}
+          </p>
+        </div>
+      </details>
+    );
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -350,103 +489,47 @@ export function WeeklyRewardSettingsPanel({
         ) : currentEvaluation.rows.length === 0 ? (
           <p className="py-4 text-center text-xs text-slate-500">目前沒有有效的班級學生名單。</p>
         ) : (
-          <div className="max-h-56 overflow-y-auto rounded-lg border border-slate-200">
-            <table className="w-full text-left text-xs sm:text-sm">
-              <thead className="sticky top-0 border-b border-slate-200 bg-slate-50 text-slate-600">
-                <tr>
-                  <th className="px-3 py-2">座號</th>
-                  <th className="px-3 py-2">姓名</th>
-                  <th className="px-3 py-2 text-right">目前資格</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {currentEvaluation.rows.map(row => (
-                  <tr key={row.studentId}>
-                    <td className="px-3 py-2 font-mono text-slate-700">{row.seat || '—'}</td>
-                    <td className="px-3 py-2 font-bold text-slate-800">{row.name}</td>
-                    <td className="px-3 py-2 text-right">
-                      {row.eligible ? (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-bold text-emerald-800">
-                          <CheckCircle2 className="h-3.5 w-3.5" /> 符合資格
-                        </span>
-                      ) : (
-                        <span className="rounded-full bg-rose-100 px-2 py-0.5 text-xs font-bold text-rose-800">
-                          已扣分 {row.deductionCount} 次（{row.deductionTotal}）
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {renderEligibilityTable(eligibilityColumns.leftTitle, eligibilityColumns.left)}
+            {renderEligibilityTable(eligibilityColumns.rightTitle, eligibilityColumns.right)}
           </div>
         )}
       </section>
 
       {/* 歷週發放紀錄 */}
       <section className="rounded-xl border border-slate-200 bg-white p-4">
-        <h5 className="mb-3 text-sm font-bold text-slate-800">歷週發放紀錄</h5>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h5 className="text-sm font-bold text-slate-800">歷週發放紀錄</h5>
+          <span className="text-[11px] text-slate-500">預設顯示待發放 ＋ 最近 4 週（點選日期列展開）</span>
+        </div>
         {sortedRuns.length === 0 ? (
           <p className="py-4 text-center text-xs text-slate-500">尚無已結算或待發放的歷週紀錄。</p>
         ) : (
-          <div className="space-y-2.5">
-            {sortedRuns.map(run => {
-              const week = weekWindowFromId(run.weekId);
-              const badge = statusLabel(run.status);
-              const recipients = Array.isArray(run.recipients) ? run.recipients : [];
-              return (
-                <article key={run.weekId} className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 text-xs sm:text-sm">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-bold text-slate-800">{week.label}</span>
-                      <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[11px] font-mono text-slate-700">{run.semesterKey}</span>
-                      <span className={`rounded-full border px-2 py-0.5 text-[11px] font-bold ${badge.className}`}>{badge.text}</span>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      {run.status === 'pending' && (
-                        <button
-                          type="button"
-                          onClick={() => onPreviewRun(run)}
-                          className="rounded-lg bg-amber-500 px-3 py-1 text-xs font-bold text-amber-950 hover:bg-amber-400"
-                        >
-                          預覽並發放（{recipients.length} 人）
-                        </button>
-                      )}
-                      {run.status === 'issued' && (
-                        <button
-                          type="button"
-                          disabled={reversingWeekId === run.weekId}
-                          onClick={async () => {
-                            setReversingWeekId(run.weekId);
-                            try {
-                              await onReverseRun(run);
-                            } finally {
-                              setReversingWeekId('');
-                            }
-                          }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-xs font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
-                        >
-                          <RotateCcw className="h-3.5 w-3.5" />
-                          {reversingWeekId === run.weekId ? '撤銷中…' : '撤銷發放'}
-                        </button>
-                      )}
-                    </div>
+          <div className="space-y-2">
+            {recentRuns.map(renderRunItem)}
+            {olderRunCount > 0 && (
+              <div className="pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowOlderRuns(prev => !prev)}
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                >
+                  {showOlderRuns ? '收合更早歷史紀錄' : `查看更多歷史紀錄（${olderRunCount} 週）`}
+                </button>
+                {showOlderRuns && (
+                  <div className="mt-3 space-y-2">
+                    {olderRunsBySemester.map(([semesterKey, semesterRuns]) => (
+                      <details key={semesterKey} className="rounded-xl border border-slate-200 bg-white p-2">
+                        <summary className="cursor-pointer px-2 py-1 text-xs font-bold text-slate-700">
+                          學期 {semesterKey}（{semesterRuns.length} 週）
+                        </summary>
+                        <div className="mt-2 space-y-2">{semesterRuns.map(renderRunItem)}</div>
+                      </details>
+                    ))}
                   </div>
-                  <p className="mt-1.5 text-xs text-slate-600">
-                    每人 <strong>+{run.points} 分</strong> ・ 獲獎 <strong>{recipients.length} 人</strong>（共 +{recipients.length * run.points} 分）・
-                    方式：<strong>{run.mode === 'auto' ? '開啟網站後自動補發' : '手動發放'}</strong>
-                  </p>
-                  <p className="mt-1 text-xs text-slate-600">
-                    獲獎名單：{recipients.length ? recipients.map(r => `${r.seat} ${r.name}`).join('、') : '—'}
-                  </p>
-                  <p className="mt-1 text-[11px] text-slate-500">
-                    {run.status === 'issued' ? `發放時間：${formatTimestamp(run.issuedAt)}` : ''}
-                    {run.status === 'reversed' ? `發放時間：${formatTimestamp(run.issuedAt)} ｜ 撤銷時間：${formatTimestamp(run.reversedAt)}` : ''}
-                    {run.status === 'pending' ? '尚未發放，點擊上方按鈕即可預覽並批次發放。' : ''}
-                  </p>
-                </article>
-              );
-            })}
+                )}
+              </div>
+            )}
           </div>
         )}
       </section>

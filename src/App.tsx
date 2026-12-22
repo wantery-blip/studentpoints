@@ -2962,9 +2962,9 @@ function Dashboard({ user, teacherId, onLogout }) {
                   className={`flex items-center rounded-md p-2 transition ${dashboardView === 'class' ? 'bg-white shadow text-indigo-600' : 'text-slate-500 hover:text-slate-700'}`}>
                   <School className="h-4 w-4" />
                 </button>
-                <button title="閱讀積分" aria-pressed={dashboardView === 'reading'} onClick={() => setDashboardView('reading')}
-                  className={`flex items-center gap-1 rounded-md p-2 text-sm font-bold ${dashboardView === 'reading' ? 'bg-white text-emerald-800 shadow' : 'text-slate-600'}`}>
-                  <BookOpen className="h-4 w-4" />閱讀積分
+                <button title="閱讀積分" aria-label="閱讀積分" aria-pressed={dashboardView === 'reading'} onClick={() => setDashboardView('reading')}
+                  className={`flex items-center rounded-md p-2 text-sm font-bold ${dashboardView === 'reading' ? 'bg-white text-emerald-800 shadow' : 'text-slate-600'}`}>
+                  <BookOpen className="h-4 w-4" />
                 </button>
               </div>
               <button onClick={() => setShowBatchActionModal(true)} className="flex items-center gap-2 bg-pink-600 text-white px-3 py-2 rounded-lg hover:bg-pink-700 transition shadow-md text-sm font-medium">
@@ -2973,10 +2973,6 @@ function Dashboard({ user, teacherId, onLogout }) {
               </button>
               <button type="button" onClick={() => setShowScoreImportModal(true)} className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-white px-3 py-2 text-sm font-medium text-emerald-800 hover:bg-emerald-50">
                 <Upload className="w-4 h-4" /> 匯入分數
-              </button>
-              <button onClick={() => setShowStatsModal(true)} className="flex items-center gap-2 bg-emerald-600 text-white px-3 py-2 rounded-lg hover:bg-emerald-700 transition shadow-md text-sm font-medium">
-                <BarChart3 className="w-4 h-4" />
-                <span>統計</span>
               </button>
               <button onClick={beginStudentManagement} className="flex items-center gap-2 bg-indigo-600 text-white px-3 py-2 rounded-lg hover:bg-indigo-700 transition shadow-md text-sm font-medium">
                 <UserPlus className="w-4 h-4" />
@@ -3001,6 +2997,17 @@ function Dashboard({ user, teacherId, onLogout }) {
               }`}
             >
               <Gift className="w-4 h-4" />
+            </button>
+          )}
+          {selectedClassId && (
+            <button
+              type="button"
+              onClick={() => setShowStatsModal(true)}
+              aria-label="統計"
+              title="統計"
+              className="flex items-center justify-center bg-white text-slate-600 p-2 rounded-lg hover:bg-slate-50 border border-slate-200 transition shadow-sm"
+            >
+              <BarChart3 className="w-4 h-4" />
             </button>
           )}
           <button onClick={() => setShowSettingsModal(true)} className="flex items-center gap-2 bg-white text-slate-600 px-3 py-2 rounded-lg hover:bg-slate-50 border border-slate-200 transition shadow-sm text-sm" title="系統設定">

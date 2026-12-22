@@ -7,6 +7,7 @@ import {
   nextConfigAfterSave,
   nextTaiwanWeekId,
   previousTaiwanWeekWindow,
+  splitWeeklyEligibilityColumns,
   taiwanSemesterKey,
   taiwanWeekWindow,
   weekWindowFromId
@@ -109,4 +110,26 @@ test('停用／重新啟用／修改分數與模式於下個完整統計週生�
   assert.equal(updatedPoints.effectiveFromWeek, '2026-12-28');
   assert.throws(() => nextConfigAfterSave(enabled, { enabled: true, points: 0, mode: 'manual' }, dec16));
   assert.throws(() => nextConfigAfterSave(enabled, { enabled: true, points: 2.5, mode: 'manual' }, dec16));
+});
+
+test('splitWeeklyEligibilityColumns 依性別左右分欄；無性別時對半切且左多右少', () => {
+  const withGender = [
+    { studentId: '1', seat: '1', name: '男甲', gender: 'male', eligible: true, deductionCount: 0, deductionTotal: 0 },
+    { studentId: '2', seat: '2', name: '女乙', gender: 'female', eligible: true, deductionCount: 0, deductionTotal: 0 },
+    { studentId: '3', seat: '3', name: '男丙', gender: 'male', eligible: false, deductionCount: 1, deductionTotal: -1 }
+  ];
+  const gSplit = splitWeeklyEligibilityColumns(withGender);
+  assert.equal(gSplit.hasGender, true);
+  assert.equal(gSplit.leftTitle, '男生');
+  assert.equal(gSplit.rightTitle, '女生');
+  assert.deepEqual(gSplit.left.map(r => r.studentId), ['1', '3']);
+  assert.deepEqual(gSplit.right.map(r => r.studentId), ['2']);
+
+  const noGender = [1, 2, 3, 4, 5].map(n => ({
+    studentId: String(n), seat: String(n), name: `學生${n}`, gender: '', eligible: true, deductionCount: 0, deductionTotal: 0
+  }));
+  const nSplit = splitWeeklyEligibilityColumns(noGender);
+  assert.equal(nSplit.hasGender, false);
+  assert.deepEqual(nSplit.left.map(r => r.studentId), ['1', '2', '3']);
+  assert.deepEqual(nSplit.right.map(r => r.studentId), ['4', '5']);
 });

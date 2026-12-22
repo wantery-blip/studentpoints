@@ -46,6 +46,7 @@ export type WeeklyEligibilityRow = {
   studentId: string;
   seat: string;
   name: string;
+  gender?: string;
   eligible: boolean;
   deductionCount: number;
   deductionTotal: number;
@@ -56,6 +57,7 @@ export type WeeklyStudentLike = {
   classId?: string;
   studentNumber?: string | number;
   name?: string;
+  gender?: string;
   active?: boolean;
   status?: string;
   joinedDate?: string;
@@ -320,10 +322,13 @@ export function evaluateWeeklyEligibility(
 
   const rows: WeeklyEligibilityRow[] = activeStudents.map(student => {
     const summary = deductionsByStudent.get(student.id) ?? { count: 0, total: 0 };
+    const rawGender = String(student.gender || '').trim().toLowerCase();
+    const gender = rawGender === 'male' || rawGender === 'female' ? rawGender : '';
     return {
       studentId: student.id,
       seat: String(student.studentNumber ?? '').trim(),
       name: String(student.name ?? '').trim(),
+      gender,
       eligible: summary.count === 0,
       deductionCount: summary.count,
       deductionTotal: summary.total
@@ -342,4 +347,34 @@ export function evaluateWeeklyEligibility(
 
   const totalAwarded = eligibleRecipients.length * rewardPoints;
   return { rows, eligibleRecipients, totalAwarded };
+}
+
+export function splitWeeklyEligibilityColumns(rows: WeeklyEligibilityRow[]): {
+  hasGender: boolean;
+  leftTitle: string;
+  rightTitle: string;
+  left: WeeklyEligibilityRow[];
+  right: WeeklyEligibilityRow[];
+} {
+  const hasGender = rows.some(row => row.gender === 'male' || row.gender === 'female');
+  if (hasGender) {
+    const hasUnspecified = rows.some(row => row.gender !== 'male' && row.gender !== 'female');
+    const left = rows.filter(row => row.gender !== 'female');
+    const right = rows.filter(row => row.gender === 'female');
+    return {
+      hasGender: true,
+      leftTitle: hasUnspecified ? '男生（含未填性別）' : '男生',
+      rightTitle: '女生',
+      left,
+      right
+    };
+  }
+  const splitIndex = Math.ceil(rows.length / 2);
+  return {
+    hasGender: false,
+    leftTitle: '前半名單',
+    rightTitle: '後半名單',
+    left: rows.slice(0, splitIndex),
+    right: rows.slice(splitIndex)
+  };
 }
