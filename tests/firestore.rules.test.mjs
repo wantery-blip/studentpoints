@@ -10,6 +10,8 @@ import { taiwanDateKey } from '../src/classScoreMath.ts';
 import { activityStore } from '../src/activityStore.ts';
 import { finishReadingBackup, readingBackupJob } from '../src/readingBackup.ts';
 import { newActivityConfig, parseActivityInput, previewActivityInput, rankActivityGroups } from '../src/activityModel.ts';
+import { createWeeklyRewardStore, weeklyRewardRefs } from '../src/weeklyRewardStore.ts';
+import { weekWindowFromId } from '../src/weeklyRewardModel.ts';
 
 const projectId = 'class-points-rules-test';
 const namespace = 'default-app-id';
@@ -483,4 +485,84 @@ test('一般帳號只能送出申請，主要管理者核准後才會成為教�
   await assertSucceeds(updateDoc(doc(admin, path('teacher_requests', 'applicant')), {
     status: 'approved', reviewedAt: serverTimestamp(), reviewedBy: 'primary-admin'
   }));
+});
+
+test('每週零扣分獎勵：班級隔離、防重複發放、撤銷保留歷程與阻擋偽造歷程', async () => {
+  await testEnv.withSecurityRulesDisabled(async context => {
+    const db = context.firestore();
+    await setDoc(doc(db, path('student_points', 'student-c')), {
+      classId: 'class-a', studentNumber: '3', name: '無扣分同學', points: 10, performancePoints: 10
+    });
+    await setDoc(doc(db, path('student_points', 'student-d')), {
+      classId: 'class-a', studentNumber: '4', name: '有扣分同學', points: 20, performancePoints: 20
+    });
+  });
+
+  const owner = teacherDb('teacher-a');
+  const other = teacherDb('teacher-b');
+  const anon = studentDb('student-a');
+  const store = createWeeklyRewardStore(owner, namespace, 'class-a');
+  const otherRefs = weeklyRewardRefs(other, namespace, 'class-a');
+  const studentRefs = weeklyRewardRefs(anon, namespace, 'class-a');
+  const week = weekWindowFromId('2026-12-14');
+  const inWeek = Date.parse('2026-12-16T10:00:00+08:00');
+
+  // 班級隔離：他班教師與學生皆不可讀寫
+  await assertSucceeds(store.saveConfig({
+    enabled: true, points: 5, mode: 'manual', effectiveFromWeek: '2026-12-14'
+  }));
+  await assertFails(getDoc(otherRefs.config));
+  await assertFails(getDoc(studentRefs.config));
+  await assertFails(setDoc(otherRefs.config, { enabled: true, points: 99 }));
+
+  // 禁止單獨偽造每週零扣分獎勵歷程
+  await assertFails(setDoc(doc(owner, path('point_history', 'weekly_zero_2026-12-14-student-c')), {
+    classId: 'class-a', studentId: 'student-c', teacherId: 'legacy-a',
+    change: 5, reason: '每週零扣分獎勵', groupId: null,
+    type: '每週零扣分獎勵', eventId: 'weekly_zero_2026-12-14', createdAt: serverTimestamp()
+  }));
+
+  const students = [
+    { id: 'student-c', classId: 'class-a', studentNumber: '3', name: '無扣分同學' },
+    { id: 'student-d', classId: 'class-a', studentNumber: '4', name: '有扣分同學' }
+  ];
+  const histories = [
+    { classId: 'class-a', studentId: 'student-d', change: -2, type: '學生加扣分', createdAt: inWeek }
+  ];
+
+  // 手動發放原子入帳
+  const first = await store.issueWeekReward({
+    weekWindow: week, points: 5, mode: 'manual', teacherId: 'legacy-a', students, histories
+  });
+  assert.equal(first.issued, true);
+  assert.deepEqual(first.run.recipients.map(r => r.studentId), ['student-c']);
+  assert.equal((await getDoc(doc(owner, path('student_points', 'student-c')))).data().points, 15);
+  assert.equal((await getDoc(doc(owner, path('student_points', 'student-c')))).data().performancePoints, 15);
+  assert.equal((await getDoc(doc(owner, path('student_points', 'student-d')))).data().points, 20);
+
+  // 重複發放防呆（不可重覆加分）
+  const second = await store.issueWeekReward({
+    weekWindow: week, points: 5, mode: 'auto', teacherId: 'legacy-a', students, histories
+  });
+  assert.equal(second.issued, false);
+  assert.equal((await getDoc(doc(owner, path('student_points', 'student-c')))).data().points, 15);
+
+  // 禁止單獨刪除獎勵歷程（未更新為 reversed）
+  await assertFails(deleteDoc(doc(owner, path('point_history', 'weekly_zero_2026-12-14-student-c'))));
+
+  // 撤銷誤發獎勵並保留撤銷歷程
+  const undone = await store.reverseWeekReward({ weekId: '2026-12-14', teacherId: 'legacy-a' });
+  assert.equal(undone.reversed, true);
+  assert.equal((await getDoc(doc(owner, path('student_points', 'student-c')))).data().points, 10);
+  assert.equal((await getDoc(doc(owner, path('student_points', 'student-c')))).data().performancePoints, 10);
+  const runAfter = (await getDoc(doc(store.refs.runs, '2026-12-14'))).data();
+  assert.equal(runAfter.status, 'reversed');
+  assert.equal(runAfter.recipients.length, 1);
+
+  // 撤銷後不可再次發放同一週
+  const third = await store.issueWeekReward({
+    weekWindow: week, points: 5, mode: 'manual', teacherId: 'legacy-a', students, histories
+  });
+  assert.equal(third.issued, false);
+  assert.equal((await getDoc(doc(owner, path('student_points', 'student-c')))).data().points, 10);
 });

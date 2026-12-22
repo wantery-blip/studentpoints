@@ -3,6 +3,18 @@ import { createPortal } from 'react-dom';
 import ClassScorePage from './ClassScorePage';
 import ReadingPage from './ReadingPage';
 import ClassBoardView from './ClassBoardView';
+import { WeeklyRewardPreviewModal, WeeklyRewardSettingsPanel } from './WeeklyRewardModal';
+import {
+  completedWeekWindowsSince,
+  DEFAULT_WEEKLY_REWARD_CONFIG,
+  normalizeWeeklyRewardConfig,
+  WEEKLY_REWARD_REASON,
+  WEEKLY_REWARD_TYPE,
+  weekWindowFromId,
+  type WeeklyRewardConfig,
+  type WeeklyRewardRun
+} from './weeklyRewardModel';
+import { createWeeklyRewardStore, weeklyRewardRefs } from './weeklyRewardStore';
 import { addScore, formatClassScore, taiwanDateKey, toTenths, fromTenths } from './classScoreMath';
 import { buildClassScoreBatchPayload, buildClassScoreSnapshotData, readClassScoreBackupSnapshot } from './classScoreBackup';
 import { autoBatchIdForDate, evaluateAutoSchedule, normalizeAutoSchedule, selectAutoCommitItems } from './classScoreAuto';
@@ -1127,6 +1139,11 @@ function Dashboard({ user, teacherId, onLogout }) {
   const [selectedClassId, setSelectedClassId] = useState(() => readLocal(`last_selected_class_${teacherId}`));
   const [students, setStudents] = useState([]);
   const [studentsLoadedClassId, setStudentsLoadedClassId] = useState('');
+  const [weeklyConfig, setWeeklyConfig] = useState<WeeklyRewardConfig>(DEFAULT_WEEKLY_REWARD_CONFIG);
+  const [weeklyRuns, setWeeklyRuns] = useState<WeeklyRewardRun[]>([]);
+  const [previewWeeklyRun, setPreviewWeeklyRun] = useState<WeeklyRewardRun | null>(null);
+  const [issuingWeeklyReward, setIssuingWeeklyReward] = useState(false);
+  const weeklySyncGuardRef = useRef(new Set<string>());
   const [groupPoints, setGroupPoints] = useState({});
   const [presets, setPresets] = useState([]);
   const migratedPerformanceStudentIdsRef = useRef(new Set<string>());
@@ -1257,6 +1274,10 @@ function Dashboard({ user, teacherId, onLogout }) {
   const autoCommitBackupRef = useRef(sendClassScoreBackup);
   autoCommitBackupRef.current = sendClassScoreBackup;
   const autoCommitGuardRef = useRef(new Set<string>());
+  const weeklyScoreLogRef = useRef(sendScoreLog);
+  weeklyScoreLogRef.current = sendScoreLog;
+  const weeklyBackupUrlRef = useRef(backupUrl);
+  weeklyBackupUrlRef.current = backupUrl;
 
   // 1. 讀取教師帳號設定 (信箱、GAS 備份網址)
   useEffect(() => {
@@ -1435,6 +1456,185 @@ function Dashboard({ user, teacherId, onLogout }) {
       window.clearInterval(timer);
     };
   }, [user, teacherId, selectedClassId, studentsLoadedClassId, notify]);
+
+  // 3c. 每週零扣分獎勵：監聽該班設定與歷週紀錄（依 classId 隔離）。
+  useEffect(() => {
+    if (!user || !selectedClassId) {
+      setWeeklyConfig(DEFAULT_WEEKLY_REWARD_CONFIG);
+      setWeeklyRuns([]);
+      return;
+    }
+    const refs = weeklyRewardRefs(db, appId, selectedClassId);
+    const unsubConfig = onSnapshot(refs.config, (snap) => {
+      setWeeklyConfig(snap.exists() ? normalizeWeeklyRewardConfig(snap.data() as Partial<WeeklyRewardConfig>) : DEFAULT_WEEKLY_REWARD_CONFIG);
+    }, (err) => {
+      console.error('讀取每週零扣分獎勵設定失敗', err);
+    });
+    const unsubRuns = onSnapshot(refs.runs, (snap) => {
+      setWeeklyRuns(snap.docs.map(item => ({ ...(item.data() as WeeklyRewardRun), weekId: item.id })));
+    }, (err) => {
+      console.error('讀取每週零扣分獎勵紀錄失敗', err);
+    });
+    return () => {
+      unsubConfig();
+      unsubRuns();
+    };
+  }, [user, selectedClassId]);
+
+  const handleSaveWeeklyConfig = useCallback(async (nextConfig: WeeklyRewardConfig) => {
+    if (!selectedClassId) return;
+    const store = createWeeklyRewardStore(db, appId, selectedClassId);
+    await store.saveConfig(nextConfig);
+  }, [selectedClassId]);
+
+  const handleIssueWeeklyRun = useCallback(async (run: WeeklyRewardRun) => {
+    if (!selectedClassId || !teacherId || issuingWeeklyReward) return;
+    setIssuingWeeklyReward(true);
+    try {
+      const store = createWeeklyRewardStore(db, appId, selectedClassId);
+      const histories = await store.loadClassHistories();
+      const weekWindow = weekWindowFromId(run.weekId);
+      const result = await store.issueWeekReward({
+        weekWindow,
+        points: run.points,
+        mode: 'manual',
+        teacherId,
+        students: autoCommitStudentsRef.current || [],
+        histories
+      });
+      if (!result.issued) {
+        notify('該週獎勵已發放或已撤銷，不會重複發放。', 'info');
+        setPreviewWeeklyRun(null);
+        return;
+      }
+      if (!result.run.backupSyncedAt && weeklyBackupUrlRef.current && result.run.recipients.length > 0) {
+        weeklyScoreLogRef.current(result.run.recipients.map(row => ({
+          type: WEEKLY_REWARD_TYPE,
+          studentId: row.studentId,
+          studentNumber: row.seat,
+          studentName: row.name,
+          change: row.amount,
+          reason: `${WEEKLY_REWARD_REASON}（${weekWindow.label}）`,
+          groupId: ''
+        })));
+        await store.markBackupSynced(run.weekId).catch(() => {});
+      }
+      notify(`已發放 ${weekWindow.label} 每週零扣分獎勵（${result.run.recipients.length} 人，共 +${result.run.totalAwarded} 分）`);
+      setPreviewWeeklyRun(null);
+    } catch (err: any) {
+      console.error('發放每週零扣分獎勵失敗', err);
+      notify(err?.message || '發放每週零扣分獎勵失敗，請稍後重試', 'error');
+    } finally {
+      setIssuingWeeklyReward(false);
+    }
+  }, [selectedClassId, teacherId, issuingWeeklyReward, notify]);
+
+  const handleReverseWeeklyRun = useCallback(async (run: WeeklyRewardRun) => {
+    if (!selectedClassId || !teacherId) return;
+    const weekWindow = weekWindowFromId(run.weekId);
+    const confirmed = await askConfirm(
+      '撤銷每週零扣分獎勵',
+      `確定要撤銷「${weekWindow.label}」的每週零扣分獎勵嗎？\n將扣回 ${run.recipients.length} 位學生各 ${run.points} 分並保留撤銷紀錄。`
+    );
+    if (!confirmed) return;
+    try {
+      const store = createWeeklyRewardStore(db, appId, selectedClassId);
+      const result = await store.reverseWeekReward({ weekId: run.weekId, teacherId });
+      if (!result.reversed) {
+        notify('該週獎勵已撤銷。', 'info');
+        return;
+      }
+      if (weeklyBackupUrlRef.current && result.run.recipients.length > 0) {
+        weeklyScoreLogRef.current(result.run.recipients.map(row => ({
+          type: `撤銷${WEEKLY_REWARD_TYPE}`,
+          studentId: row.studentId,
+          studentNumber: row.seat,
+          studentName: row.name,
+          change: -row.amount,
+          reason: `撤銷：${WEEKLY_REWARD_REASON}（${weekWindow.label}）`,
+          groupId: ''
+        })));
+      }
+      notify(`已撤銷 ${weekWindow.label} 的每週零扣分獎勵。`);
+    } catch (err: any) {
+      console.error('撤銷每週零扣分獎勵失敗', err);
+      notify(err?.message || '撤銷失敗，請確認獲獎學生與歷程狀態。', 'error');
+    }
+  }, [selectedClassId, teacherId, askConfirm, notify]);
+
+  // 3d. 檢查已結束的完整統計週：手動模式建立待發放名單；自動模式（開啟網站後自動補發）直接發放。
+  useEffect(() => {
+    if (!user || !teacherId || !selectedClassId || studentsLoadedClassId !== selectedClassId) return;
+    if (!weeklyConfig.enabled || !weeklyConfig.effectiveFromWeek) return;
+    const completed = completedWeekWindowsSince(weeklyConfig.effectiveFromWeek, Date.now(), weeklyConfig.disabledAtWeek);
+    if (completed.length === 0) return;
+
+    let cancelled = false;
+    const syncCompletedWeeks = async () => {
+      try {
+        const store = createWeeklyRewardStore(db, appId, selectedClassId);
+        let cachedHistories: any[] | null = null;
+        for (const weekWindow of completed) {
+          if (cancelled) return;
+          const existingRun = weeklyRuns.find(row => row.weekId === weekWindow.weekId);
+          if (existingRun && (existingRun.status === 'issued' || existingRun.status === 'reversed')) continue;
+          if (weeklyConfig.mode === 'manual' && existingRun?.status === 'pending') continue;
+
+          const guardKey = `${selectedClassId}:${weekWindow.weekId}:${weeklyConfig.mode}`;
+          if (weeklySyncGuardRef.current.has(guardKey)) continue;
+          weeklySyncGuardRef.current.add(guardKey);
+
+          try {
+            if (!cachedHistories) cachedHistories = await store.loadClassHistories();
+            if (weeklyConfig.mode === 'auto') {
+              const result = await store.issueWeekReward({
+                weekWindow,
+                points: weeklyConfig.points,
+                mode: 'auto',
+                teacherId,
+                students: autoCommitStudentsRef.current || [],
+                histories: cachedHistories
+              });
+              if (result.issued && !cancelled) {
+                if (!result.run.backupSyncedAt && weeklyBackupUrlRef.current && result.run.recipients.length > 0) {
+                  weeklyScoreLogRef.current(result.run.recipients.map(row => ({
+                    type: WEEKLY_REWARD_TYPE,
+                    studentId: row.studentId,
+                    studentNumber: row.seat,
+                    studentName: row.name,
+                    change: row.amount,
+                    reason: `${WEEKLY_REWARD_REASON}（${weekWindow.label}）`,
+                    groupId: ''
+                  })));
+                  await store.markBackupSynced(weekWindow.weekId).catch(() => {});
+                }
+                notify(`已自動補發 ${weekWindow.label} 每週零扣分獎勵（${result.run.recipients.length} 人，共 +${result.run.totalAwarded} 分）`);
+              }
+            } else {
+              await store.ensurePendingRun({
+                weekWindow,
+                config: weeklyConfig,
+                students: autoCommitStudentsRef.current || [],
+                histories: cachedHistories
+              });
+            }
+          } catch (weekErr) {
+            weeklySyncGuardRef.current.delete(guardKey);
+            console.error(`處理統計週 ${weekWindow.weekId} 每週獎勵失敗`, weekErr);
+          }
+        }
+      } catch (err) {
+        console.error('同步每週零扣分獎勵失敗', err);
+      }
+    };
+    void syncCompletedWeeks();
+    return () => { cancelled = true; };
+  }, [user, teacherId, selectedClassId, studentsLoadedClassId, weeklyConfig, weeklyRuns, notify]);
+
+  const pendingWeeklyRuns = useMemo(
+    () => weeklyRuns.filter(row => row.status === 'pending').sort((a, b) => a.weekId.localeCompare(b.weekId)),
+    [weeklyRuns]
+  );
 
   // 舊版只有 points。教師首次開啟班級時，以當下 points 建立累積表現的起點；
   // 使用 transaction 可避免同步加扣分時寫入過時的基準值。
@@ -2844,7 +3044,26 @@ function Dashboard({ user, teacherId, onLogout }) {
           <main className="forest-main-workspace min-w-0">
           {/* 切換顯示：列表模式 vs 小組模式 */}
           {dashboardView === 'list' ? (
-            students.length === 0 ? (
+            <>
+              {pendingWeeklyRuns.length > 0 && (
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50/95 px-4 py-2.5 text-sm text-amber-950 shadow-sm">
+                  <div className="flex items-center gap-2 font-bold">
+                    <Gift className="h-4 w-4 text-amber-700" />
+                    <span>
+                      上週獎勵待發放（{pendingWeeklyRuns[0].recipients.length}人）
+                      {pendingWeeklyRuns.length > 1 ? `・另有 ${pendingWeeklyRuns.length - 1} 週待發放` : ''}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewWeeklyRun(pendingWeeklyRuns[0])}
+                    className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-bold text-amber-950 shadow-sm transition hover:bg-amber-400"
+                  >
+                    預覽名單並發放
+                  </button>
+                </div>
+              )}
+              {students.length === 0 ? (
               <div className="text-center py-16 bg-white rounded-xl shadow-sm border border-dashed border-slate-300">
                 <UserPlus className="w-12 h-12 mx-auto text-slate-300 mb-4" />
                 <h3 className="text-lg font-medium text-slate-600">目前沒有學生資料</h3>
@@ -2864,7 +3083,8 @@ function Dashboard({ user, teacherId, onLogout }) {
                   />
                 ))}
               </div>
-            )
+            )}
+            </>
           ) : (
             <GroupView 
               students={displayedStudents}
@@ -3252,6 +3472,15 @@ function Dashboard({ user, teacherId, onLogout }) {
       )}
 
       {/* 6. 系統設定視窗 (一般 / 班級管理 / 獎勵設定 / 備份與匯入 / 帳號安全) */}
+      {previewWeeklyRun && (
+        <WeeklyRewardPreviewModal
+          run={previewWeeklyRun}
+          issuing={issuingWeeklyReward}
+          onConfirm={() => void handleIssueWeeklyRun(previewWeeklyRun)}
+          onClose={() => setPreviewWeeklyRun(null)}
+        />
+      )}
+
       {showSettingsModal && (
         <SettingsModal 
           onClose={() => setShowSettingsModal(false)} 
@@ -3275,6 +3504,11 @@ function Dashboard({ user, teacherId, onLogout }) {
           drawCardTeacherId={teacherId}
           presets={actionPresets}
           presetTeacherId={teacherId}
+          weeklyConfig={weeklyConfig}
+          weeklyRuns={weeklyRuns}
+          onSaveWeeklyConfig={handleSaveWeeklyConfig}
+          onPreviewWeeklyRun={setPreviewWeeklyRun}
+          onReverseWeeklyRun={handleReverseWeeklyRun}
         />
       )}
     </div>
@@ -4176,7 +4410,7 @@ function ManagePresetsModal({ onClose = () => {}, presets, teacherId, embedded =
 }
 
 // --- 系統設定視窗 (一般 / 班級管理 / 獎勵設定 / 備份與匯入 / 安全) ---
-function SettingsModal({ onClose, classId, teacherUid, currentEmail, currentBackupUrl, currentAutoLogoutMinutes = DEFAULT_AUTO_LOGOUT_MINUTES, classes = [], selectedClassId, selectedClassName, students = [], onUpdateStudent, onDeleteStudent, onBatchImport, isPrimaryAdmin = false, honorFontScale = 1, onHonorFontScaleChange, studentFontScale = 1, onStudentFontScaleChange, drawCardTeacherId, presets = [], presetTeacherId }) {
+function SettingsModal({ onClose, classId, teacherUid, currentEmail, currentBackupUrl, currentAutoLogoutMinutes = DEFAULT_AUTO_LOGOUT_MINUTES, classes = [], selectedClassId, selectedClassName, students = [], onUpdateStudent, onDeleteStudent, onBatchImport, isPrimaryAdmin = false, honorFontScale = 1, onHonorFontScaleChange, studentFontScale = 1, onStudentFontScaleChange, drawCardTeacherId, presets = [], presetTeacherId, weeklyConfig = DEFAULT_WEEKLY_REWARD_CONFIG, weeklyRuns = [], onSaveWeeklyConfig, onPreviewWeeklyRun, onReverseWeeklyRun }) {
   const { notify, askConfirm, reportQuotaError } = useUI();
   const [activeTab, setActiveTab] = useState('general'); 
   const [email, setEmail] = useState(currentEmail || '');
@@ -4575,6 +4809,7 @@ function SettingsModal({ onClose, classId, teacherUid, currentEmail, currentBack
           <button onClick={() => setActiveTab('general')} className={`flex-shrink-0 px-4 py-3 text-sm font-medium transition ${activeTab === 'general' ? 'text-indigo-600 border-b-2 border-indigo-600 bg-slate-50' : 'text-slate-500 hover:text-slate-700'}`}>一般</button>
           <button onClick={() => setActiveTab('classes')} className={`flex-shrink-0 px-4 py-3 text-sm font-medium transition ${activeTab === 'classes' ? 'text-indigo-600 border-b-2 border-indigo-600 bg-slate-50' : 'text-slate-500 hover:text-slate-700'}`}>班級管理</button>
           <button onClick={() => setActiveTab('rewards')} className={`flex-shrink-0 px-4 py-3 text-sm font-medium transition ${activeTab === 'rewards' ? 'text-indigo-600 border-b-2 border-indigo-600 bg-slate-50' : 'text-slate-500 hover:text-slate-700'}`}>獎勵設定</button>
+          <button onClick={() => setActiveTab('weeklyReward')} className={`flex-shrink-0 px-4 py-3 text-sm font-medium transition ${activeTab === 'weeklyReward' ? 'text-indigo-600 border-b-2 border-indigo-600 bg-slate-50' : 'text-slate-500 hover:text-slate-700'}`}>每週獎勵</button>
           <button onClick={() => setActiveTab('backup')} className={`flex-shrink-0 px-4 py-3 text-sm font-medium transition ${activeTab === 'backup' ? 'text-indigo-600 border-b-2 border-indigo-600 bg-slate-50' : 'text-slate-500 hover:text-slate-700'}`}>備份</button>
           <button onClick={() => setActiveTab('drawCards')} className={`flex-shrink-0 px-4 py-3 text-sm font-medium transition ${activeTab === 'drawCards' ? 'text-indigo-600 border-b-2 border-indigo-600 bg-slate-50' : 'text-slate-500 hover:text-slate-700'}`}>抽獎卡</button>
           <button onClick={() => setActiveTab('roster')} className={`flex-shrink-0 px-4 py-3 text-sm font-medium transition ${activeTab === 'roster' ? 'text-indigo-600 border-b-2 border-indigo-600 bg-slate-50' : 'text-slate-500 hover:text-slate-700'}`}>刪除名單</button>
@@ -4720,6 +4955,22 @@ function SettingsModal({ onClose, classId, teacherUid, currentEmail, currentBack
               </div>
               <ManagePresetsModal embedded presets={presets} teacherId={presetTeacherId} />
             </div>
+          )}
+
+          {activeTab === 'weeklyReward' && (
+            <WeeklyRewardSettingsPanel
+              db={db}
+              namespace={appId}
+              classId={selectedClassId}
+              className={selectedClassName}
+              students={students}
+              config={weeklyConfig}
+              runs={weeklyRuns}
+              onSaveConfig={onSaveWeeklyConfig}
+              onPreviewRun={onPreviewWeeklyRun}
+              onReverseRun={onReverseWeeklyRun}
+              notify={notify}
+            />
           )}
           
           {/* 4. 雲端備份與批次文字匯入還原 */}

@@ -160,6 +160,12 @@ service cloud.firestore {
         match /class_score_batches/{id} {
           allow read, create, update: if ownsClass(classId);
         }
+        match /weekly_rewards/{id} {
+          allow read, create, update: if id == 'config' && ownsClass(classId);
+        }
+        match /weekly_reward_runs/{weekId} {
+          allow read, create, update: if ownsClass(classId);
+        }
 
         match /activities/{activityId} {
           allow read, create, update: if ownsClass(classId);
@@ -292,6 +298,9 @@ service cloud.firestore {
         function readingSettlement(classId, roundId) {
           return /databases/$(database)/documents/artifacts/$(namespace)/public/data/classes/$(classId)/activities/reading/rounds/$(roundId)/settlements/$(roundId);
         }
+        function weeklyRewardRun(classId, eventId) {
+          return /databases/$(database)/documents/artifacts/$(namespace)/public/data/classes/$(classId)/weekly_reward_runs/$(eventId.replace('^weekly_zero_', ''));
+        }
         allow get, list: if ownsClass(resource.data.classId);
         allow create: if ownsClass(request.resource.data.classId) &&
           isOwner(request.resource.data.teacherId) &&
@@ -313,6 +322,12 @@ service cloud.firestore {
             (historyId == request.resource.data.eventId + '-' + request.resource.data.studentId &&
               getAfter(readingSettlement(request.resource.data.classId, request.resource.data.eventId)).data.createdAt == request.time &&
               getAfter(readingSettlement(request.resource.data.classId, request.resource.data.eventId)).data.status == 'settled')) &&
+          (request.resource.data.type != '每週零扣分獎勵' ||
+            (request.resource.data.eventId.matches('^weekly_zero_[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+              historyId == request.resource.data.eventId + '-' + request.resource.data.studentId &&
+              request.resource.data.change is int && request.resource.data.change > 0 &&
+              getAfter(weeklyRewardRun(request.resource.data.classId, request.resource.data.eventId)).data.status == 'issued' &&
+              getAfter(weeklyRewardRun(request.resource.data.classId, request.resource.data.eventId)).data.issuedAt == request.time)) &&
           (request.resource.data.type != '兌點抽卡' ||
             getAfter(drawPath(request.resource.data.classId, historyId)).data.createdAt == request.time) &&
           (!request.resource.data.keys().hasAny(['groupId']) || request.resource.data.groupId is int ||
@@ -324,6 +339,9 @@ service cloud.firestore {
           (resource.data.type != '閱讀共同集點獎勵' ||
             (getAfter(readingSettlement(resource.data.classId, resource.data.eventId)).data.status == 'reversed' &&
               getAfter(readingSettlement(resource.data.classId, resource.data.eventId)).data.reversedAt == request.time)) &&
+          (resource.data.type != '每週零扣分獎勵' ||
+            (getAfter(weeklyRewardRun(resource.data.classId, resource.data.eventId)).data.status == 'reversed' &&
+              getAfter(weeklyRewardRun(resource.data.classId, resource.data.eventId)).data.reversedAt == request.time)) &&
           (resource.data.type != '全班連動' ||
             getAfter(/databases/$(database)/documents/artifacts/$(namespace)/public/data/classes/$(resource.data.classId)/class_score_batches/$(resource.data.eventId)).data.reverted == true);
       }
