@@ -1,8 +1,17 @@
-import { collection, doc, getDocs, limit, orderBy, query, runTransaction, serverTimestamp, startAfter, type Firestore, type QueryDocumentSnapshot } from 'firebase/firestore';
+import { collection, doc, getDocs, getDocsFromServer, getDocFromServer, limit, orderBy, query, runTransaction, serverTimestamp, startAfter, where, type Firestore, type QueryDocumentSnapshot } from 'firebase/firestore';
 import { matchesActivitySettlementPreview, newActivityRound, previewActivityInput, rankActivityGroups, type ActivityConfig, type ActivityRound, type ActivityInput } from './activityModel.ts';
 import { addScore } from './classScoreMath.ts';
 import { scoreBalanceAfter } from './scoreBatches.ts';
 import { queueReadingBackup, readingBackupJob, type BackupJob, type BackupTarget } from './readingBackup.ts';
+
+export function readingSemesterStart(now = Date.now()) {
+  const date = new Date(now + 8 * 3600 * 1000);
+  const year = date.getUTCFullYear();
+  const month = date.getUTCMonth();
+  return Date.UTC(month === 0 ? year - 1 : year, month === 0 || month >= 7 ? 7 : 1, 1) - 8 * 3600 * 1000;
+}
+
+export type SemesterRanking = { start: number; points: Record<string, number> };
 
 export function activityStore(db: Firestore, namespace: string, classId: string, activityId: string) {
   const activity = doc(db, 'artifacts', namespace, 'public', 'data', 'classes', classId, 'activities', activityId);
@@ -16,8 +25,90 @@ export function activityStore(db: Firestore, namespace: string, classId: string,
     if (!snapshot.exists()) throw new Error('找不到目前輪次。');
     return snapshot;
   }
+  type Tx = Parameters<Parameters<typeof runTransaction>[1]>[0];
+  async function prepareNext(tx: Tx, roundId: string, config: ActivityConfig) {
+    const members = await Promise.all(Object.keys(config.members).map(id => tx.get(doc(scoreDocs, id))));
+    const currentMembers = Object.fromEntries(members.flatMap(student => {
+      const data = student.data();
+      return data?.classId === classId
+        ? [[student.id, { ...config.members[student.id], name: data.name, seat: String(data.studentNumber ?? '') }]]
+        : [];
+    }));
+    const stagedTarget = { block: 'settings', roundId: `${roundId}-next` } as const;
+    const stagedRef = readingBackupJob(activity, stagedTarget);
+    const staged = (await tx.get(stagedRef)).data() as BackupJob | undefined;
+    return { config: { ...config, members: currentMembers }, stagedTarget, stagedRef, staged };
+  }
+  function openNext(tx: Tx, roundId: string, number: number, next: Awaited<ReturnType<typeof prepareNext>>) {
+    const ref = doc(rounds);
+    const { config, staged, stagedRef, stagedTarget } = next;
+    tx.set(ref, { ...newActivityRound(number, config), createdAt: serverTimestamp() });
+    tx.update(activity, { roundId: ref.id, previousRoundId: roundId, nextConfig: config });
+    const target = { block: 'settings', roundId: ref.id } as const;
+    queueReadingBackup(tx, readingBackupJob(activity, target), target, { config, number });
+    if (staged?.settings) {
+      queueReadingBackup(tx, stagedRef, stagedTarget, { number, config: { ...config, members: {} },
+        previousMembers: Array.from(new Set([
+          ...Object.keys(staged.settings.config.members), ...(staged.settings.previousMembers ?? [])
+        ])) });
+    }
+  }
+  async function originalPoints(snapshot: QueryDocumentSnapshot | Awaited<ReturnType<typeof getDocFromServer>>) {
+    const round = snapshot.data() as ActivityRound;
+    if (round.originalPoints) return round.originalPoints;
+    const batches = await getDocsFromServer(collection(snapshot.ref, 'batches'));
+    const points: Record<string, number> = {};
+    for (const batch of batches.docs) {
+      const { events, reverted } = batch.data();
+      if (reverted) continue;
+      for (const row of events) points[row.studentId] = addScore(points[row.studentId] ?? 0, row.base);
+    }
+    return points;
+  }
+  async function semesterPoints(start = readingSemesterStart()) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const active = (await getDocFromServer(activity)).data();
+      if (!active) return {};
+      if (active.semesterRanking?.start === start) return active.semesterRanking.points as Record<string, number>;
+      const currentRound = doc(rounds, active.roundId);
+      const before = (await getDocFromServer(currentRound)).data();
+      if (!before) throw new Error('找不到目前輪次。');
+      const roundDocs = await getDocsFromServer(rounds);
+      const points: Record<string, number> = {};
+      for (const round of roundDocs.docs) {
+        const batches = await getDocsFromServer(query(collection(round.ref, 'batches'), where('createdAt', '>=', new Date(start))));
+        for (const batch of batches.docs) {
+          const { events, reverted } = batch.data();
+          if (reverted) continue;
+          for (const row of events) points[row.studentId] = addScore(points[row.studentId] ?? 0, row.base);
+        }
+      }
+      const saved = await runTransaction(db, async tx => {
+        const latest = (await tx.get(activity)).data();
+        if (latest?.semesterRanking?.start === start) return latest.semesterRanking.points as Record<string, number>;
+        if (latest?.roundId !== active.roundId) return null;
+        const after = (await tx.get(currentRound)).data();
+        if (!after || after.batchCount !== before.batchCount || after.total !== before.total || after.status !== before.status) return null;
+        tx.update(activity, { semesterRanking: { start, points } });
+        return points;
+      });
+      if (saved) return saved;
+    }
+    throw new Error('閱讀資料持續更新，請稍後重試。');
+  }
+  async function updateSemester(tx: Tx, start: number, events: { studentId: string; base: number }[], direction: number) {
+    const ranking = (await tx.get(activity)).data()?.semesterRanking as SemesterRanking | undefined;
+    if (ranking?.start !== start) throw new Error('學期資料已變更，請重新操作。');
+    const points = { ...ranking.points };
+    for (const row of events) {
+      const score = addScore(points[row.studentId] ?? 0, direction * row.base);
+      if (score) points[row.studentId] = score;
+      else delete points[row.studentId];
+    }
+    tx.update(activity, { semesterRanking: { start, points } });
+  }
   return {
-    activity, rounds,
+    activity, rounds, originalPoints, semesterPoints,
     requestBackup(target: BackupTarget) {
       return runTransaction(db, async tx => {
         const ref = readingBackupJob(activity, target);
@@ -37,11 +128,16 @@ export function activityStore(db: Firestore, namespace: string, classId: string,
       });
     },
     async importBatch(roundId: string, batchId: string, input: ActivityInput[], expected: ReturnType<typeof previewActivityInput>) {
+      const start = readingSemesterStart();
+      await semesterPoints(start);
+      const initial = await getDocFromServer(doc(rounds, roundId));
+      const baseline = initial.exists() ? await originalPoints(initial) : {};
       return runTransaction(db, async tx => {
         const snapshot = await current(tx, roundId);
         const ref = doc(snapshot.ref, 'batches', batchId);
         if ((await tx.get(ref)).exists()) return;
         const round = snapshot.data() as ActivityRound;
+        if (!round.originalPoints && round.batchCount !== initial.data()?.batchCount) throw new Error('本輪資料已更新，請再試一次。');
         if (round.status !== 'open') throw new Error('本輪已鎖定，無法匯入。');
         const roster = await Promise.all(expected.map(row => tx.get(doc(db, 'artifacts', namespace, 'public', 'data', 'student_points', row.studentId))));
         if (roster.some(student => student.data()?.classId !== classId)) throw new Error('名單已變更，請重新預覽。');
@@ -50,25 +146,36 @@ export function activityStore(db: Firestore, namespace: string, classId: string,
         const totals = { ...round.totals };
         let total = round.total;
         for (const row of actual) { totals[row.groupId] = addScore(totals[row.groupId] ?? 0, row.amount); total = addScore(total, row.amount); }
+        const points = { ...(round.originalPoints ?? baseline) };
+        for (const row of actual) points[row.studentId] = addScore(points[row.studentId] ?? 0, row.base);
+        await updateSemester(tx, start, actual, 1);
         tx.set(ref, { createdAt: serverTimestamp(), reverted: false,
           events: actual.map((row, index) => ({ ...row, eventId: `${batchId}-${index + 1}`, groupName: round.config.groups[row.groupId] })) });
-        tx.update(snapshot.ref, { totals, total, status: total >= round.config.threshold ? 'ready' : 'open', started: true, batchCount: round.batchCount + 1 });
+        tx.update(snapshot.ref, { totals, total, originalPoints: points, status: total >= round.config.threshold ? 'ready' : 'open', started: true, batchCount: round.batchCount + 1 });
         const target = { block: 'events', roundId, batchId } as const;
         queueReadingBackup(tx, readingBackupJob(activity, target), target);
       });
     },
     async undoBatch(roundId: string, batchId: string) {
+      const start = readingSemesterStart();
+      await semesterPoints(start);
+      const initial = await getDocFromServer(doc(rounds, roundId));
+      const baseline = initial.exists() ? await originalPoints(initial) : {};
       return runTransaction(db, async tx => {
         const snapshot = await current(tx, roundId);
         const round = snapshot.data() as ActivityRound;
         const batch = await tx.get(doc(snapshot.ref, 'batches', batchId));
         if (!batch.exists() || batch.data().reverted) return;
         if (!['open', 'ready'].includes(round.status)) throw new Error('本輪已有結算紀錄。');
+        if (!round.originalPoints && round.batchCount !== initial.data()?.batchCount) throw new Error('本輪資料已更新，請再試一次。');
+        const points = { ...(round.originalPoints ?? baseline) };
         const totals = { ...round.totals };
         let total = round.total;
+        for (const row of batch.data().events) points[row.studentId] = addScore(points[row.studentId] ?? 0, -row.base);
         for (const row of batch.data().events) { totals[row.groupId] = addScore(totals[row.groupId], -row.amount); total = addScore(total, -row.amount); }
+        if (batch.data().createdAt?.toMillis() >= start) await updateSemester(tx, start, batch.data().events, -1);
         tx.update(batch.ref, { reverted: true, revertedAt: serverTimestamp() });
-        tx.update(snapshot.ref, { totals, total, status: total >= round.config.threshold ? 'ready' : 'open', batchCount: round.batchCount - 1 });
+        tx.update(snapshot.ref, { totals, total, originalPoints: points, status: total >= round.config.threshold ? 'ready' : 'open', batchCount: round.batchCount - 1 });
         const target = { block: 'events', roundId, batchId } as const;
         queueReadingBackup(tx, readingBackupJob(activity, target), target);
       });
@@ -82,9 +189,11 @@ export function activityStore(db: Firestore, namespace: string, classId: string,
     },
     async settle(roundId: string, teacherId: string, expected: ActivityRound) {
       return runTransaction(db, async tx => {
-        const snapshot = await current(tx, roundId);
-        const settlement = doc(snapshot.ref, 'settlements', roundId);
+        const settlement = doc(doc(rounds, roundId), 'settlements', roundId);
         if ((await tx.get(settlement)).exists()) return;
+        const snapshot = await current(tx, roundId);
+        const active = (await tx.get(activity)).data();
+        const next = await prepareNext(tx, roundId, active.nextConfig);
         const round = snapshot.data() as ActivityRound;
         const groups = rankActivityGroups(round);
         if (round.status !== 'ready' || round.total < round.config.threshold ||
@@ -111,15 +220,21 @@ export function activityStore(db: Firestore, namespace: string, classId: string,
         }
         tx.set(settlement, { groups, recipients, status: 'settled', createdAt: timestamp });
         tx.update(snapshot.ref, { status: 'settled' });
+        openNext(tx, roundId, round.number + 1, next);
         const target = { block: 'settlements', roundId } as const;
         queueReadingBackup(tx, readingBackupJob(activity, target), target);
       });
     },
     async reverseSettlement(roundId: string) {
       return runTransaction(db, async tx => {
-        const snapshot = await current(tx, roundId);
+        const snapshot = await tx.get(doc(rounds, roundId));
         const settlement = await tx.get(doc(snapshot.ref, 'settlements', roundId));
         if (settlement.data()?.status === 'reversed') return;
+        const active = (await tx.get(activity)).data();
+        if (active?.roundId !== roundId) {
+          const next = active?.previousRoundId === roundId ? (await tx.get(doc(rounds, active.roundId))).data() : null;
+          if (!next || next.started || next.batchCount || next.status !== 'open') throw new Error('下一輪已登記閱讀，無法撤銷上一輪。');
+        }
         if (snapshot.data().status !== 'settled' || settlement.data()?.status !== 'settled') throw new Error('找不到已完成的結算。');
         const data = settlement.data();
         const recipients = data.recipients.filter(row => row.amount > 0);
@@ -148,28 +263,8 @@ export function activityStore(db: Firestore, namespace: string, classId: string,
         const round = snapshot.data() as ActivityRound;
         const active = await tx.get(activity);
         if (!['settled', 'reversed'].includes(round.status)) throw new Error('請先完成當輪結算。');
-        const next = doc(rounds);
-        const config = active.data().nextConfig as ActivityConfig;
-        const members = await Promise.all(Object.keys(config.members).map(id => tx.get(doc(scoreDocs, id))));
-        const currentMembers = Object.fromEntries(members.flatMap(student => {
-          const data = student.data();
-          return data?.classId === classId
-            ? [[student.id, { ...config.members[student.id], name: data.name, seat: String(data.studentNumber ?? '') }]] : [];
-        }));
-        const nextConfig = { ...config, members: currentMembers };
-        const stagedTarget = { block: 'settings', roundId: `${roundId}-next` } as const;
-        const stagedRef = readingBackupJob(activity, stagedTarget);
-        const staged = (await tx.get(stagedRef)).data() as BackupJob | undefined;
-        tx.set(next, { ...newActivityRound(round.number + 1, nextConfig), createdAt: serverTimestamp() });
-        tx.update(activity, { roundId: next.id, nextConfig });
-        const target = { block: 'settings', roundId: next.id } as const;
-        queueReadingBackup(tx, readingBackupJob(activity, target), target, { config: nextConfig, number: round.number + 1 });
-        if (staged?.settings) {
-          queueReadingBackup(tx, stagedRef, stagedTarget, { number: round.number + 1,
-            config: { ...nextConfig, members: {} }, previousMembers: Array.from(new Set([
-              ...Object.keys(staged.settings.config.members), ...(staged.settings.previousMembers ?? [])
-            ])) });
-        }
+        const next = await prepareNext(tx, roundId, active.data().nextConfig);
+        openNext(tx, roundId, round.number + 1, next);
       });
     },
     async saveConfig(config: ActivityConfig) {
@@ -178,7 +273,8 @@ export function activityStore(db: Firestore, namespace: string, classId: string,
         if (!active.exists()) {
           const round = doc(rounds);
           tx.set(round, { ...newActivityRound(1, config), createdAt: serverTimestamp() });
-          tx.set(activity, { roundId: round.id, nextConfig: config });
+          tx.set(activity, { roundId: round.id, nextConfig: config, studentDetails: config.studentDetails ?? 'points',
+            semesterRanking: { start: readingSemesterStart(), points: {} } });
           const target = { block: 'settings', roundId: round.id } as const;
           queueReadingBackup(tx, readingBackupJob(activity, target), target, { config, number: 1 });
           return;
@@ -198,7 +294,7 @@ export function activityStore(db: Firestore, namespace: string, classId: string,
         if (appliesNow) {
           tx.update(current.ref, { config });
         }
-        tx.update(activity, { nextConfig: config });
+        tx.update(activity, { nextConfig: config, studentDetails: config.studentDetails ?? 'points' });
         queueReadingBackup(tx, jobRef, target, { config, number: round.number + (appliesNow ? 0 : 1), previousMembers });
       });
     }

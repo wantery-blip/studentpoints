@@ -92,6 +92,7 @@ test('閱讀批次與結算可重試，復原與設定快照保持一致', async
   assert.equal((await getDoc(roundRef)).data().config.threshold, 10);
   await store.undoBatch(roundId, 'batch-a');
   await store.undoBatch(roundId, 'batch-a');
+  assert.equal((await getDoc(roundRef)).data().originalPoints['student-a'], 0);
   await finishReadingBackup(db, batchJob, firstRequest, null);
   const undoJob = (await getDoc(batchJob)).data();
   assert.equal(undoJob.pending, true);
@@ -120,8 +121,9 @@ test('閱讀批次與結算可重試，復原與設定快照保持一致', async
   await store.reverseSettlement(roundId);
   assert.ok((await getDoc(settlementJob)).data().requestedAt.valueOf() > settlementRequest.valueOf());
   assert.equal((await getDoc(student)).data().points, 3);
-  await store.nextRound(roundId);
   const next = (await getDoc(store.activity)).data().roundId;
+  assert.notEqual(next, roundId);
+  assert.equal((await getDoc(roundRef)).data().originalPoints['student-a'], 2);
   assert.equal((await getDoc(doc(store.rounds, next))).data().config.threshold, 50);
   assert.equal((await getDoc(doc(store.rounds, next))).data().total, 0);
   const nextJob = readingBackupJob(store.activity, { block: 'settings', roundId: next });
@@ -134,16 +136,19 @@ test('閱讀批次與結算可重試，復原與設定快照保持一致', async
 
 test('閱讀結算接受欄位順序不同的同一預覽，仍拒絕實際變更', async () => {
   const db = teacherDb('teacher-a');
-  const store = activityStore(db, namespace, 'class-a', 'reading');
-  const secondStudent = doc(db, path('student_points', 'student-a2'));
+  const store = activityStore(db, namespace, 'class-reorder', 'reading');
+  const secondStudent = doc(db, path('student_points', 'reorder-student-2'));
   await testEnv.withSecurityRulesDisabled(async context => {
-    await setDoc(doc(context.firestore(), secondStudent.path), { name: '乙', studentNumber: '02', points: 4, performancePoints: 4, classId: 'class-a' });
+    const admin = context.firestore();
+    await setDoc(doc(admin, path('classes', 'class-reorder')), { teacherId: 'legacy-a', name: '回歸班' });
+    await setDoc(doc(admin, path('student_points', 'reorder-student-1')), { name: '甲', studentNumber: '01', points: 3, performancePoints: 3, classId: 'class-reorder' });
+    await setDoc(doc(admin, secondStudent.path), { name: '乙', studentNumber: '02', points: 4, performancePoints: 4, classId: 'class-reorder' });
   });
   const config = {
     ...newActivityConfig(), threshold: 4, groups: { a: '甲組', b: '乙組' },
     members: {
-      'student-a': { groupId: 'a', weight: 1, name: '甲', seat: '01' },
-      'student-a2': { groupId: 'b', weight: 1, name: '乙', seat: '02' }
+      'reorder-student-1': { groupId: 'a', weight: 1, name: '甲', seat: '01' },
+      'reorder-student-2': { groupId: 'b', weight: 1, name: '乙', seat: '02' }
     }
   };
   await store.saveConfig(config);
@@ -151,7 +156,7 @@ test('閱讀結算接受欄位順序不同的同一預覽，仍拒絕實際變�
   const roundRef = doc(store.rounds, roundId);
   const input = parseActivityInput('01,2\n02,2');
   const preview = previewActivityInput(input, config, [
-    { id: 'student-a', studentNumber: '01' }, { id: 'student-a2', studentNumber: '02' }
+    { id: 'reorder-student-1', studentNumber: '01' }, { id: 'reorder-student-2', studentNumber: '02' }
   ]);
   await store.importBatch(roundId, 'reordered-preview', input, preview);
   const round = (await getDoc(roundRef)).data();
@@ -161,13 +166,13 @@ test('閱讀結算接受欄位順序不同的同一預覽，仍拒絕實際變�
       ...round.config,
       groups: { b: '乙組', a: '甲組' },
       members: {
-        'student-a2': { seat: '02', name: '乙', weight: 1, groupId: 'b' },
-        'student-a': { seat: '01', name: '甲', weight: 1, groupId: 'a' }
+        'reorder-student-2': { seat: '02', name: '乙', weight: 1, groupId: 'b' },
+        'reorder-student-1': { seat: '01', name: '甲', weight: 1, groupId: 'a' }
       }
     }
   };
   const changed = structuredClone(round);
-  changed.config.members['student-a'].weight = 2;
+  changed.config.members['reorder-student-1'].weight = 2;
   await assert.rejects(store.settle(roundId, 'legacy-a', changed), /排名或狀態已變更/);
   const changedRanking = structuredClone(round);
   changedRanking.totals.b = 1;
@@ -177,7 +182,15 @@ test('閱讀結算接受欄位順序不同的同一預覽，仍拒絕實際變�
   const settlement = (await getDoc(doc(roundRef, 'settlements', roundId))).data();
   assert.deepEqual(settlement.groups.map(group => [group.rank, group.reward]), [[1, 10], [1, 10]]);
   assert.equal((await getDoc(secondStudent)).data().points, 14);
-  assert.equal((await getDoc(doc(db, path('student_points', 'student-a')))).data().points, 13);
+  assert.equal((await getDoc(doc(db, path('student_points', 'reorder-student-1')))).data().points, 13);
+  assert.deepEqual(await store.semesterPoints(), { 'reorder-student-1': 2, 'reorder-student-2': 2 });
+  const next = (await getDoc(store.activity)).data().roundId;
+  const nextInput = parseActivityInput('01,1');
+  const nextPreview = previewActivityInput(nextInput, config, [{ id: 'reorder-student-1', studentNumber: '01' }]);
+  await store.importBatch(next, 'new-round-entry', nextInput, nextPreview);
+  await store.undoBatch(next, 'new-round-entry');
+  await assert.rejects(store.reverseSettlement(roundId), /下一輪已登記閱讀/);
+  assert.deepEqual(await store.semesterPoints(), { 'reorder-student-1': 2, 'reorder-student-2': 2 });
 });
 
 test('閱讀歷程只載入指定活動和輪次，每頁最多二十批', async () => {

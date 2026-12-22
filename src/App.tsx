@@ -704,8 +704,8 @@ export default function App() {
     <UIContext.Provider value={uiValue}>
       <WebsiteStyleContext.Provider value={{ style: websiteStyle, changeStyle }}>
       <div
-        data-website-style={viewMode === 'student-personal' ? 'forest' : websiteStyle}
-        style={viewMode !== 'student-personal' && websiteStyle === 'magic' ? magicThemeCssVars : undefined}
+        data-website-style={websiteStyle}
+        style={websiteStyle === 'magic' ? magicThemeCssVars : undefined}
         className="forest-app min-h-screen bg-slate-100 font-sans text-slate-800 relative"
       >
         {!isOnline && (
@@ -777,7 +777,7 @@ export default function App() {
             renderGrowth={(standing, onBack) => <StudentGrowthCodex performanceTotal={standing.performanceTotal}
               growthThresholds={standing.growthThresholds} onBack={onBack} />}
             renderRewards={(cards, onBack) => <StudentRewardGuide cards={cards} onBack={onBack} />}
-            renderRecords={(token, standing) => <PersonalRecords token={token} student={standing} />} />
+            renderRecords={(token, standing, onOpen, selected) => <PersonalRecords token={token} student={standing} onOpen={onOpen} selected={selected} />} />
         ) : user && !user.isAnonymous && !isLoggedIn ? (
           <PendingTeacherApproval
             user={user}
@@ -5221,7 +5221,9 @@ function StudentRewardGuide({ cards: configuredCards, onBack }) {
   );
 }
 
-function PersonalRecords({ token, student }: { token: string; student: { name: string; studentNumber: string } }) {
+function PersonalRecords({ token, student, onOpen, selected }: {
+  token: string; student: { name: string; studentNumber: string }; onOpen: () => void; selected: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<StudentRecordsTab>('points');
   const [records, setRecords] = useState<{ points: StudentPointEntry[]; draws: StudentDrawEntry[] } | null>(null);
@@ -5241,8 +5243,8 @@ function PersonalRecords({ token, student }: { token: string; student: { name: s
     return () => { active = false; };
   }, [open, token]);
   return <>
-    <button type="button" onClick={() => { setTab('points'); setOpen(true); }}
-      className="rounded-xl bg-emerald-900 px-4 py-2.5 font-bold text-white hover:bg-emerald-800">查看個人紀錄</button>
+    <button type="button" onClick={() => { onOpen(); setTab('points'); setOpen(true); }}
+      className="reading-button" aria-pressed={selected}>個人紀錄</button>
     {open && <StudentRecordsView student={student} tab={tab} onTabChange={setTab} onClose={() => setOpen(false)}
       entries={records?.points ?? null} draws={records?.draws ?? null} error={error} drawError={Boolean(error)} />}
   </>;
