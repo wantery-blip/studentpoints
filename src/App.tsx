@@ -1529,37 +1529,39 @@ function Dashboard({ user, teacherId, onLogout }) {
     }
   }, [selectedClassId, teacherId, issuingWeeklyReward, notify]);
 
-  const handleReverseWeeklyRun = useCallback(async (run: WeeklyRewardRun) => {
+  const handleReverseWeeklyRun = useCallback((run: WeeklyRewardRun) => {
     if (!selectedClassId || !teacherId) return;
     const weekWindow = weekWindowFromId(run.weekId);
-    const confirmed = await askConfirm(
+    askConfirm(
       '撤銷每週零扣分獎勵',
-      `確定要撤銷「${weekWindow.label}」的每週零扣分獎勵嗎？\n將扣回 ${run.recipients.length} 位學生各 ${run.points} 分並保留撤銷紀錄。`
+      `確定要撤銷「${weekWindow.label}」的每週零扣分獎勵嗎？\n將扣回 ${run.recipients.length} 位學生各 ${run.points} 分並保留撤銷紀錄。`,
+      async () => {
+        try {
+          const store = createWeeklyRewardStore(db, appId, selectedClassId);
+          const result = await store.reverseWeekReward({ weekId: run.weekId, teacherId });
+          if (!result.reversed) {
+            notify('該週獎勵已撤銷。', 'info');
+            return;
+          }
+          if (weeklyBackupUrlRef.current && result.run.recipients.length > 0) {
+            weeklyScoreLogRef.current(result.run.recipients.map(row => ({
+              type: `撤銷${WEEKLY_REWARD_TYPE}`,
+              studentId: row.studentId,
+              studentNumber: row.seat,
+              studentName: row.name,
+              change: -row.amount,
+              reason: `撤銷：${WEEKLY_REWARD_REASON}（${weekWindow.label}）`,
+              groupId: ''
+            })));
+          }
+          notify(`已撤銷 ${weekWindow.label} 的每週零扣分獎勵。`);
+        } catch (err: any) {
+          console.error('撤銷每週零扣分獎勵失敗', err);
+          notify(err?.message || '撤銷失敗，請確認獲獎學生與歷程狀態。', 'error');
+        }
+      },
+      true
     );
-    if (!confirmed) return;
-    try {
-      const store = createWeeklyRewardStore(db, appId, selectedClassId);
-      const result = await store.reverseWeekReward({ weekId: run.weekId, teacherId });
-      if (!result.reversed) {
-        notify('該週獎勵已撤銷。', 'info');
-        return;
-      }
-      if (weeklyBackupUrlRef.current && result.run.recipients.length > 0) {
-        weeklyScoreLogRef.current(result.run.recipients.map(row => ({
-          type: `撤銷${WEEKLY_REWARD_TYPE}`,
-          studentId: row.studentId,
-          studentNumber: row.seat,
-          studentName: row.name,
-          change: -row.amount,
-          reason: `撤銷：${WEEKLY_REWARD_REASON}（${weekWindow.label}）`,
-          groupId: ''
-        })));
-      }
-      notify(`已撤銷 ${weekWindow.label} 的每週零扣分獎勵。`);
-    } catch (err: any) {
-      console.error('撤銷每週零扣分獎勵失敗', err);
-      notify(err?.message || '撤銷失敗，請確認獲獎學生與歷程狀態。', 'error');
-    }
   }, [selectedClassId, teacherId, askConfirm, notify]);
 
   // 3d. 檢查已結束的完整統計週：手動模式建立待發放名單；自動模式（開啟網站後自動補發）直接發放。

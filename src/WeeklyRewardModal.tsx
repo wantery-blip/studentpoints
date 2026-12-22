@@ -167,7 +167,7 @@ export function WeeklyRewardSettingsPanel({
   runs: WeeklyRewardRun[];
   onSaveConfig: (next: WeeklyRewardConfig) => Promise<void>;
   onPreviewRun: (run: WeeklyRewardRun) => void;
-  onReverseRun: (run: WeeklyRewardRun) => Promise<void>;
+  onReverseRun: (run: WeeklyRewardRun) => void | Promise<void>;
   notify: (msg: string, type?: string) => void;
 }) {
   const store = useMemo(() => createWeeklyRewardStore(db, namespace, classId), [db, namespace, classId]);
