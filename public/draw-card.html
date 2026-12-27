@@ -1664,6 +1664,20 @@
     const studentDrawMode = pageParams.get('mode') === 'student-draw';
     let studentDrawReady = false;
 
+    const CARD_IMAGE_FILE_PATTERN = /^[a-z0-9][a-z0-9._-]{0,80}\.(jpg|jpeg|png|webp)$/i;
+    const CARD_IMAGE_KEY_PATTERN = /^[a-z0-9][a-z0-9._-]{0,80}$/i;
+    function resolveCardImageSrc(card) {
+      const file = typeof card?.imageFile === 'string' ? card.imageFile.trim() : '';
+      if (file && CARD_IMAGE_FILE_PATTERN.test(file)) {
+        return `reward-cards/${encodeURIComponent(file)}`;
+      }
+      const key = typeof card?.imageKey === 'string' ? card.imageKey.trim() : '';
+      if (key && CARD_IMAGE_KEY_PATTERN.test(key) && !/^custom_/i.test(key)) {
+        return `reward-cards/${encodeURIComponent(key)}.jpg`;
+      }
+      return '';
+    }
+
     // 從積分平台的「設定 → 抽獎卡」讀取教師自訂的卡片名稱、說明與權重。
     // 未設定時維持本頁內建的完整手繪 SVG 卡片；設定僅使用相同網站、相同瀏覽器的 localStorage。
     try {
@@ -1681,6 +1695,8 @@
             tier: card.tier || 'normal',
             tierLabel: card.tierLabel || '自訂',
             borderColor: card.borderColor || '#BCE2F7',
+            imageFile: typeof card.imageFile === 'string' ? card.imageFile.trim() : '',
+            imageKey: typeof card.imageKey === 'string' ? card.imageKey.trim() : '',
             svg: `<svg viewBox="0 0 260 190" aria-hidden="true"><rect x="12" y="12" width="236" height="166" rx="22" fill="#EAF7FF" stroke="#2D3142" stroke-width="4"/><text x="130" y="92" text-anchor="middle" font-size="30">🎁</text><text x="130" y="132" text-anchor="middle" font-size="16" font-weight="900" fill="#2D3142">自訂獎勵</text></svg>`
           };
         });
@@ -1931,13 +1947,35 @@
         description.textContent = card.desc;
         cardDashedFrame.replaceChildren(title, illustration, description);
       } else if (customImages[card.id]) {
-        cardDashedFrame.innerHTML = `<img src="${customImages[card.id]}" alt="${card.name}" class="custom-card-img">`;
+        cardDashedFrame.replaceChildren();
+        const customImg = document.createElement('img');
+        customImg.src = customImages[card.id];
+        customImg.alt = card.name || '';
+        customImg.className = 'custom-card-img';
+        cardDashedFrame.appendChild(customImg);
       } else {
-        cardDashedFrame.innerHTML = `
-          <h2 class="reward-card-title">${card.name}</h2>
-          <div class="reward-card-illustration">${card.imageKey ? `<img src="reward-cards/${encodeURIComponent(card.imageKey)}.jpg" alt="${card.name}" />` : card.svg}</div>
-          <p class="reward-card-desc">${card.desc}</p>
-        `;
+        cardDashedFrame.replaceChildren();
+        const titleEl = document.createElement('h2');
+        titleEl.className = 'reward-card-title';
+        titleEl.textContent = card.name || '';
+
+        const illustrationEl = document.createElement('div');
+        illustrationEl.className = 'reward-card-illustration';
+        const imageSrc = resolveCardImageSrc(card);
+        if (imageSrc) {
+          const img = document.createElement('img');
+          img.src = imageSrc;
+          img.alt = card.name || '';
+          illustrationEl.appendChild(img);
+        } else {
+          illustrationEl.innerHTML = card.svg || '';
+        }
+
+        const descEl = document.createElement('p');
+        descEl.className = 'reward-card-desc';
+        descEl.textContent = card.desc || '';
+
+        cardDashedFrame.append(titleEl, illustrationEl, descEl);
       }
 
       // 若抽中「超級幸運卡」，顯示再抽兩張提示橫幅

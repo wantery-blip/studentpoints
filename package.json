@@ -9,7 +9,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "check": "npm run typecheck && node scripts/check-tsx.cjs && node scripts/check-security.mjs",
+    "test:unit": "node --test tests/pure-logic.test.mjs",
+    "check": "npm run typecheck && node scripts/check-tsx.cjs && node scripts/check-security.mjs && npm run test:unit",
     "check:pages": "node scripts/check-pages-build.mjs",
     "test:rules": "firebase emulators:exec --only firestore --project class-points-rules-test \"node --test tests/firestore.rules.test.mjs\"",
     "migrate:legacy": "node scripts/migrate-legacy.mjs"

@@ -168,5 +168,11 @@
   background-size: 100% auto;
 }
 [data-website-style="bakery"] .forest-codex-tree-silhouette { filter: grayscale(1) brightness(.64) opacity(.55); }
-[data-website-style="bakery"] .forest-codex-unlocked { border-color: var(--forest-line); background: #fff9f0; }
-[data-website-style="bakery"] .forest-codex-final { background: #fff1df; }
+[data-website-style="bakery"] .forest-codex-page .forest-codex-unlocked {
+  border-color: var(--forest-line) !important;
+  background: #fff9f0 !important;
+}
+[data-website-style="bakery"] .forest-codex-page .forest-codex-final {
+  border-color: #d6a46c !important;
+  background: #fff1df !important;
+}

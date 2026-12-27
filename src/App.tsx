@@ -1,5 +1,18 @@
 import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, createContext, useContext } from 'react';
 import { createPortal } from 'react-dom';
+import {
+  DRAW_CARD_DEFAULTS,
+  CARD_IMAGE_FILE_PATTERN,
+  resolveCardImageFile,
+  withCardImages,
+  growthStepsFromThresholds,
+  growthStageMilestonesFor,
+  formatStudentCardPoints,
+  isThreeCharacterName,
+  normalizeSeatNumber,
+  normalizeGender,
+  parseBatchStudents,
+} from './domain.mjs';
 import ClassScorePage from './ClassScorePage';
 import ReadingPage from './ReadingPage';
 import ClassBoardView from './ClassBoardView';
@@ -161,34 +174,8 @@ const BUILT_IN_PRESETS = [
   { presetKey: 'negative', label: '違規', value: -1 }
 ];
 
-const DRAW_CARD_DEFAULTS = [
-  ['class_applause', '全班讚賞卡', '全班給你 10 秒鐘的熱烈掌聲鼓勵。', 8, '#BCE0E6'],
-  ['dj_song', '點歌 DJ 卡', '下課或潔牙後，挑選 2 首正向歌曲播放給全班聽。', 7, '#FFE58F'],
-  ['class_bonus', '全班加分卡', '老師幫全班加上 5 個榮譽點數。', 7, '#BCE2CE'],
-  ['self_bonus', '自己加分卡', '老師幫你加上 10 個榮譽點數。', 7, '#F7C699'],
-  ['snack_1', '活力補給卡', '可以兌換 1 包餅乾。', 7, '#FAD199'],
-  ['snack_2', '活力加倍卡', '可以兌換 2 包餅乾。', 7, '#FAD199'],
-  ['drink_1', '精力補給卡', '可以兌換一瓶飲料。', 7, '#BCE2F7'],
-  ['less_homework', '作業少寫卡', '課文寫前面一半，另一半用唸的。', 7, '#BCE2F7'],
-  ['exam_hint', '考試有神卡', '小考時，老師可以提示一題不會的題目。', 7, '#BCE2CE'],
-  ['stationery', '文具兌換卡', '可以兌換紅筆、藍筆或橡皮擦。', 7, '#F7C6CC'],
-  ['nap_free', '午休自由卡', '午休時間可安靜做自己的事或寫功課。', 7, '#BCE2E6'],
-  ['show_toy', '今日炫寶卡', '今天可以帶一個玩具到校並於下課使用。', 7, '#D6C4E8'],
-  ['recess_free', '下課自由卡', '可以自由下課。', 7, '#FAD199'],
-  ['super_lucky', '超級幸運卡', '可以再抽兩張卡片！', 2, '#FFE066'],
-  ['double_points', '加分加倍卡', '老師幫你加上 20 個榮譽點數。', 2, '#F7C6D0'],
-  ['teacher_help', '老師代勞卡', '老師幫你抄一天的聯絡簿。', 2, '#D6C4E8'],
-  ['warm_card', '溫馨卡片卡', '獲得老師寫的一張鼓勵小卡。', 2, '#F7C6CC']
-].map(([id, name, desc, weight, borderColor]) => ({ id, name, desc, weight, borderColor, enabled: true }));
-
-const CARD_IMAGE_FILE_PATTERN = /^[a-z0-9][a-z0-9._-]{0,80}\.(jpg|jpeg|png|webp)$/i;
-const cardImageUrl = (cardOrImageKey) => {
-  const imageFile = typeof cardOrImageKey === 'object' ? cardOrImageKey?.imageFile : '';
-  if (imageFile && CARD_IMAGE_FILE_PATTERN.test(imageFile)) return `${import.meta.env.BASE_URL}reward-cards/${imageFile}`;
-  const imageKey = typeof cardOrImageKey === 'object' ? cardOrImageKey?.imageKey : cardOrImageKey;
-  return `${import.meta.env.BASE_URL}reward-cards/${imageKey || 'class_applause'}.jpg`;
-};
-const withCardImages = (cards) => cards.map(card => ({ ...card, imageKey: card.imageKey || card.id || 'class_applause' }));
+const cardImageUrl = (cardOrImageKey) =>
+  `${import.meta.env.BASE_URL}reward-cards/${resolveCardImageFile(cardOrImageKey)}`;
 const CARD_IMAGE_OPTIONS = DRAW_CARD_DEFAULTS.map(card => ({ id: String(card.id), name: String(card.name), file: `${card.id}.jpg` }));
 const drawCardStorageKey = (teacherId) => `studentpoints_draw_cards_${teacherId}`;
 const DRAW_HISTORY_TYPE = '兌點抽卡';
@@ -269,15 +256,6 @@ const resolveActionPresets = (storedPresets) => {
   return [...defaults, ...storedPresets.filter(preset => !preset.presetKey)];
 };
 
-const growthStepsFromThresholds = (configuredThresholds = DEFAULT_GROWTH_THRESHOLDS) => {
-  const thresholds = normalizeGrowthThresholds(configuredThresholds);
-  return GROWTH_STAGE_SEGMENTS.map(({ stageCount }, index) => {
-    const prev = index === 0 ? 0 : thresholds[index - 1];
-    const span = Math.max(1, thresholds[index] - prev);
-    return Math.max(1, Math.round(span / stageCount));
-  });
-};
-
 const groupContribution = (student, groupPoints, divisor, includeInPersonalTotal = true) => {
   if (!includeInPersonalTotal || student.groupId == null) return 0;
   return Number(groupPoints[student.groupId] || 0) / (Number(divisor) || 1);
@@ -306,11 +284,6 @@ const writeNewStudents = async (write: (fields: { joinedDate?: string }) => Prom
     await write({});
   }
 };
-const formatStudentCardPoints = (value) => {
-  const rounded = Math.round(Number(value || 0) * 10) / 10;
-  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
-};
-const isThreeCharacterName = (name) => Array.from(String(name || '').trim()).length === 3;
 const GROWTH_STAGE_LABELS = [
   '破土小捲芽', '雙葉小精靈', '四葉幸運苗', '展枝小樹苗',
   '陽光綠蔭樹', '藍鳥築巢樹', '春櫻花語樹', '黃金豐收樹',
@@ -334,20 +307,6 @@ const timestampToMillis = (value: any) => {
   if (value instanceof Date) return value.getTime();
   const parsed = Date.parse(String(value));
   return Number.isFinite(parsed) ? parsed : Number.POSITIVE_INFINITY;
-};
-const growthStageMilestonesFor = (configuredThresholds = DEFAULT_GROWTH_THRESHOLDS) => {
-  const [phase2, phase3, phase4, maxStage] = normalizeGrowthThresholds(configuredThresholds);
-  const bounds = [0, phase2, phase3, phase4, maxStage];
-  const starts: number[] = [];
-  GROWTH_STAGE_SEGMENTS.forEach(({ stageCount }, segmentIndex) => {
-    const start = bounds[segmentIndex];
-    const span = Math.max(1, bounds[segmentIndex + 1] - start);
-    for (let offset = 0; offset < stageCount; offset += 1) {
-      starts.push(Math.round((start + (span * offset) / stageCount) * 10) / 10);
-    }
-  });
-  starts.push(maxStage);
-  return starts;
 };
 const OCEAN_STAGE_LABELS = [
   '海底起點', '珊瑚初芽', '珊瑚分枝', '粉紅珊瑚', '雙色珊瑚', '藍魚初訪',
@@ -432,34 +391,6 @@ const isQuotaError = (error) => {
   const message = `${error?.code || ''} ${error?.message || error || ''}`.toLowerCase();
   return /resource-exhausted|quota|rate.?limit|too many requests|limit exceeded/.test(message);
 };
-
-const normalizeSeatNumber = (value) => {
-  const trimmed = String(value ?? '').trim();
-  return /^\d+$/.test(trimmed) ? String(Number(trimmed)) : trimmed;
-};
-
-const normalizeGender = (value) => {
-  const normalized = String(value ?? '').trim().toLowerCase();
-  if (normalized === '男' || normalized === 'male' || normalized === 'm') return 'male';
-  if (normalized === '女' || normalized === 'female' || normalized === 'f') return 'female';
-  return '';
-};
-
-const parseBatchStudents = (input) => input
-  .split(/\r?\n/)
-  .map((rawLine, index) => {
-    const line = rawLine.trim();
-    if (!line) return null;
-
-    // 支援「01 王小明 男」、「01,王小明,女」、「01. 王小明」與僅輸入姓名。
-    const numbered = line.match(/^(\d+)\s*[,.、，\t ]+(.+?)(?:\s*[,.、，\t ]+(男|女|male|female|m|f))?$/i);
-    if (numbered) {
-      return { studentNumber: numbered[1], name: numbered[2].trim(), gender: normalizeGender(numbered[3]), line: index + 1 };
-    }
-    if (/^\d+$/.test(line)) return { studentNumber: '', name: '', gender: '', line: index + 1 };
-    return { studentNumber: '', name: line, gender: '', line: index + 1 };
-  })
-  .filter(Boolean);
 
 // Apps Script Web App 的 no-cors 回應不可讀取；記錄失敗不得影響 Firestore 正式加扣分。
 const postSheetEvent = (url, payload) => {
@@ -1188,7 +1119,7 @@ function Dashboard({ user, teacherId, onLogout }) {
 
   // 浮動視窗開啟時，背景頁面不能跟著捲動或撐出額外捲軸。
   useEffect(() => {
-    const modalOpen = showAddModal || showBatchActionModal || showScoreImportModal || showStatsModal || showSettingsModal;
+    const modalOpen = showAddModal || showCreateClassModal || showBatchActionModal || showScoreImportModal || showStatsModal || showSettingsModal || showDailyPrompt || Boolean(historyStudent) || historyGroupId !== null || Boolean(selectedScoreStudent) || Boolean(previewWeeklyRun);
     if (!modalOpen) return undefined;
     const previousOverflow = document.body.style.overflow;
     const previousPaddingRight = document.body.style.paddingRight;
@@ -1199,7 +1130,7 @@ function Dashboard({ user, teacherId, onLogout }) {
       document.body.style.overflow = previousOverflow;
       document.body.style.paddingRight = previousPaddingRight;
     };
-  }, [showAddModal, showBatchActionModal, showScoreImportModal, showStatsModal, showSettingsModal]);
+  }, [showAddModal, showCreateClassModal, showBatchActionModal, showScoreImportModal, showStatsModal, showSettingsModal, showDailyPrompt, historyStudent, historyGroupId, selectedScoreStudent, previewWeeklyRun]);
   
   // 學生管理視窗：單筆新增、批次新增、名單編輯。
   const [addTab, setAddTab] = useState('single');
@@ -3679,11 +3610,23 @@ function GroupActionModal({ groupId, onClose, onConfirm }) {
 }
 
 function GroupScoreModal({ groupId, groupName, currentPoints, presets, onConfirm, onClose }) {
+  const { style } = useContext(WebsiteStyleContext);
   const displayGroupName = groupName || `第 ${groupId} 組`;
   const [customOpen, setCustomOpen] = useState(false);
   const [customPoints, setCustomPoints] = useState('');
   const [customReason, setCustomReason] = useState('');
   const [updating, setUpdating] = useState(false);
+  useEffect(() => {
+    const previousOverflow = document.body.style.overflow;
+    const previousPaddingRight = document.body.style.paddingRight;
+    const scrollbarWidth = window.innerWidth - document.documentElement.clientWidth;
+    document.body.style.overflow = 'hidden';
+    if (scrollbarWidth > 0) document.body.style.paddingRight = `${scrollbarWidth}px`;
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.body.style.paddingRight = previousPaddingRight;
+    };
+  }, []);
   const applyScore = async (points, reason) => {
     if (updating) return;
     setUpdating(true);
@@ -3701,13 +3644,20 @@ function GroupScoreModal({ groupId, groupName, currentPoints, presets, onConfirm
   };
   const actionPresets = presets.filter(preset => !preset.isRedemption);
   return createPortal(
-    <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/45 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label={`${displayGroupName}共同加扣分`}>
-      <div className="forest-score-modal w-full max-w-2xl overflow-hidden rounded-2xl bg-[#fffef9] shadow-2xl animate-fade-in-up">
-        <div className="forest-score-modal-titlebar flex items-center justify-between px-5 py-4">
+    <div
+      data-website-style={style}
+      style={style === 'magic' ? magicThemeCssVars : undefined}
+      className="fixed inset-0 z-[120] flex items-center justify-center bg-black/45 p-4 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`${displayGroupName}共同加扣分`}
+    >
+      <div className="forest-score-modal flex max-h-[calc(100dvh-2rem)] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-[#fffef9] shadow-2xl animate-fade-in-up">
+        <div className="forest-score-modal-titlebar flex shrink-0 items-center justify-between px-5 py-4">
           <div><p className="text-xs font-bold tracking-[.14em] text-white/70">小組競賽操作</p><h3 className="text-lg font-bold text-white">{displayGroupName}共同加扣分</h3></div>
           <button type="button" onClick={onClose} className="rounded-full p-2 text-white/85 hover:bg-white/15 hover:text-white" aria-label="關閉小組加扣分視窗"><X className="h-5 w-5" /></button>
         </div>
-        <div className="p-4 sm:p-5">
+        <div className="min-h-0 overflow-y-auto p-4 sm:p-5">
           <p className="mb-3 text-sm text-slate-600">目前小組積分：<strong className="text-emerald-700">{formatPoints(currentPoints)}</strong></p>
           <div className="forest-score-grid grid grid-cols-2 sm:grid-cols-4 gap-2">
             {actionPresets.map(preset => <button key={preset.id || preset.presetKey} disabled={updating} onClick={() => applyScore(preset.value, preset.label)} className={`h-20 rounded-lg border px-1 text-center text-sm font-bold transition disabled:opacity-40 ${preset.value > 0 ? 'border-blue-200 text-blue-700 bg-blue-50 hover:bg-blue-100' : 'border-pink-200 text-pink-700 bg-pink-50 hover:bg-pink-100'}`}><span className="block text-base leading-none">{preset.value > 0 ? `+${preset.value}` : preset.value}</span><span className="block mt-1 truncate">{preset.label}</span></button>)}
@@ -4133,15 +4083,15 @@ function BatchActionModal({ onClose, onConfirm, presets, students }) {
 
   return (
     <div className="forest-modal-overlay fixed inset-0 flex items-center justify-center p-4 z-[110] backdrop-blur-sm">
-      <div className="forest-modal bg-white rounded-xl shadow-2xl w-full max-w-md overflow-hidden animate-fade-in-up">
-        <div className="forest-modal-titlebar bg-pink-600 p-4 flex justify-between items-center">
+      <div className="forest-modal bg-white rounded-xl shadow-2xl w-full max-w-md flex flex-col overflow-hidden animate-fade-in-up">
+        <div className="forest-modal-titlebar bg-pink-600 p-4 flex shrink-0 justify-between items-center">
           <h3 className="text-white font-bold flex items-center gap-2">
             <Zap className="w-5 h-5" /> 多人加扣分
           </h3>
           <button onClick={onClose} className="text-white/80 hover:text-white"><X className="w-5 h-5" /></button>
         </div>
 
-        <div className="p-5">
+        <div className="p-5 overflow-y-auto min-h-0 flex-1">
           <div className="mb-5">
             <label className="block text-xs font-bold text-slate-500 uppercase mb-2">選擇加扣分對象</label>
             <div className="grid grid-cols-3 gap-2">
@@ -4343,7 +4293,7 @@ function ManagePresetsModal({ onClose = () => {}, presets, teacherId, embedded =
                 <div key={presetKey} className="bg-white border rounded-lg p-2 space-y-1.5">
                   <p className="text-xs font-bold text-slate-600">{title}</p>
                   <input value={(defaultValues as any)[labelKey]} onChange={event => setDefaultValues(previous => ({ ...previous, [labelKey]: event.target.value }))} className="w-full px-2 py-1 border rounded text-sm" aria-label={`${title}原因`} />
-                  <div className="flex gap-1"><input type="number" value={(defaultValues as any)[valueKey]} onChange={event => setDefaultValues(previous => ({ ...previous, [valueKey]: event.target.value }))} className="min-w-0 flex-1 px-2 py-1 border rounded text-sm font-mono" aria-label={`${title}分數`} /><button type="button" onClick={() => saveDefault(presetKey)} className="text-xs bg-indigo-600 text-white px-2 rounded hover:bg-indigo-700">儲存</button></div>
+                  <div className="flex gap-1"><input type="number" step="1" value={(defaultValues as any)[valueKey]} onChange={event => setDefaultValues(previous => ({ ...previous, [valueKey]: event.target.value }))} className="min-w-0 flex-1 px-2 py-1 border rounded text-sm font-mono" aria-label={`${title}分數`} /><button type="button" onClick={() => saveDefault(presetKey)} className="text-xs bg-indigo-600 text-white px-2 rounded hover:bg-indigo-700">儲存</button></div>
                 </div>
               ))}
             </div>
@@ -4360,6 +4310,7 @@ function ManagePresetsModal({ onClose = () => {}, presets, teacherId, embedded =
             />
             <input 
               type="number" 
+              step="1"
               value={value}
               onChange={e => setValue(e.target.value)}
               placeholder={isRedemption ? "扣除點數" : "分數"}
@@ -5987,17 +5938,25 @@ function SharedScorePanel({ student, presets, onUpdatePoints, onOpenDraw, onClea
 }
 
 function SharedScoreModal({ student, presets, onUpdatePoints, onOpenDraw, onClose, drawOnlyMode = false }) {
+  const { style } = useContext(WebsiteStyleContext);
   return createPortal(
-    <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/45 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label={`${student.name} 的${drawOnlyMode ? '抽獎兌換' : '加扣分'}`}>
-      <div className="forest-score-modal w-full max-w-3xl overflow-hidden rounded-2xl bg-[#fffef9] shadow-2xl animate-fade-in-up">
-        <div className="forest-score-modal-titlebar flex items-center justify-between px-5 py-4">
+    <div
+      data-website-style={style}
+      style={style === 'magic' ? magicThemeCssVars : undefined}
+      className="fixed inset-0 z-[120] flex items-center justify-center bg-black/45 p-4 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`${student.name} 的${drawOnlyMode ? '抽獎兌換' : '加扣分'}`}
+    >
+      <div className="forest-score-modal flex max-h-[calc(100dvh-2rem)] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-[#fffef9] shadow-2xl animate-fade-in-up">
+        <div className="forest-score-modal-titlebar flex shrink-0 items-center justify-between px-5 py-4">
           <div className="min-w-0">
             <p className="text-xs font-bold tracking-[.14em] text-white/70">{drawOnlyMode ? '學生抽獎兌換模式' : '學生積分操作'}</p>
             <h3 className="truncate text-lg font-bold text-white">{student.studentNumber || '未編號'}　{student.name}</h3>
           </div>
           <button type="button" onClick={onClose} className="rounded-full p-2 text-white/85 hover:bg-white/15 hover:text-white" aria-label="關閉加扣分視窗"><X className="h-5 w-5" /></button>
         </div>
-        <div className="p-4 sm:p-5">
+        <div className="min-h-0 overflow-y-auto p-4 sm:p-5">
           <SharedScorePanel student={student} presets={presets} drawOnlyMode={drawOnlyMode} onUpdatePoints={onUpdatePoints} onOpenDraw={onOpenDraw} onClear={onClose} />
           <p className="mt-1 text-center text-xs text-slate-500">{drawOnlyMode ? '目前已開啟抽獎模式（頂欄禮物盒可切回一般模式），加扣分按鈕已隱藏。' : '加扣分項目可在「系統設定」中調整；套用後會立即同步積分與紀錄。'}</p>
         </div>

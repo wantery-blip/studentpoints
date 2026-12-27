@@ -566,3 +566,121 @@ test('每週零扣分獎勵：班級隔離、防重複發放、撤銷保留歷�
   assert.equal(third.issued, false);
   assert.equal((await getDoc(doc(owner, path('student_points', 'student-c')))).data().points, 10);
 });
+
+test('所屬教師可更換班級代碼與刪除班級代碼，其他教師不可', async () => {
+  const owner = teacherDb('teacher-a');
+  const changeBatch = writeBatch(owner);
+  changeBatch.set(doc(owner, path('class_codes', 'NEWCODE1')), {
+    classId: 'class-a', teacherId: 'legacy-a', createdAt: serverTimestamp()
+  });
+  changeBatch.update(doc(owner, path('classes', 'class-a')), { classCode: 'NEWCODE1' });
+  changeBatch.delete(doc(owner, path('class_codes', 'SAFE2026')));
+  await assertSucceeds(changeBatch.commit());
+
+  const other = teacherDb('teacher-b');
+  await assertFails(deleteDoc(doc(other, path('class_codes', 'NEWCODE1'))));
+
+  const deleteBatch = writeBatch(owner);
+  deleteBatch.delete(doc(owner, path('classes', 'class-a')));
+  deleteBatch.delete(doc(owner, path('class_codes', 'NEWCODE1')));
+  await assertSucceeds(deleteBatch.commit());
+});
+
+test('班級設定驗證 growthThresholds、groupPointDivisor 與 includeGroupPointsInIndividualTotal', async () => {
+  const owner = teacherDb('teacher-a');
+  await assertSucceeds(updateDoc(doc(owner, path('classes', 'class-a')), {
+    growthThresholds: [120, 280, 480, 780],
+    groupPointDivisor: 5,
+    includeGroupPointsInIndividualTotal: false,
+  }));
+  await assertFails(updateDoc(doc(owner, path('classes', 'class-a')), {
+    growthThresholds: [120, 280, 480],
+  }));
+  await assertFails(updateDoc(doc(owner, path('classes', 'class-a')), {
+    groupPointDivisor: 0,
+  }));
+  await assertFails(updateDoc(doc(owner, path('classes', 'class-a')), {
+    groupPointDivisor: 101,
+  }));
+  await assertFails(updateDoc(doc(owner, path('classes', 'class-a')), {
+    includeGroupPointsInIndividualTotal: 'yes',
+  }));
+});
+
+test('匿名學生不可讀取加扣分歷程，教師亦不可修改既有歷程', async () => {
+  const student = studentDb('student-a');
+  await assertFails(getDoc(doc(student, path('point_history', 'history-a'))));
+  await assertFails(getDocs(collection(student, path('point_history'))));
+
+  const owner = teacherDb('teacher-a');
+  await assertFails(updateDoc(doc(owner, path('point_history', 'history-a')), { reason: '竄改紀錄' }));
+});
+
+test('group_points 權限：教師可管理，匿名學生不可讀寫', async () => {
+  const owner = teacherDb('teacher-a');
+  const groupRef = doc(owner, path('group_points', 'class-a_1'));
+  await assertSucceeds(setDoc(groupRef, { classId: 'class-a', groupId: 1, points: 10, updatedAt: serverTimestamp() }));
+  await assertSucceeds(updateDoc(groupRef, { points: 15, updatedAt: serverTimestamp() }));
+
+  const student = studentDb('student-a');
+  await assertFails(getDoc(doc(student, path('group_points', 'class-a_1'))));
+  await assertFails(updateDoc(doc(student, path('group_points', 'class-a_1')), { points: 99 }));
+
+  await assertSucceeds(deleteDoc(groupRef));
+});
+
+test('reward_presets 僅允許整數 value', async () => {
+  const owner = teacherDb('teacher-a');
+  await assertSucceeds(setDoc(doc(owner, path('reward_presets', 'preset-int')), {
+    label: '熱心助人', value: 2, classId: 'legacy-a', isRedemption: false
+  }));
+  await assertFails(setDoc(doc(owner, path('reward_presets', 'preset-float')), {
+    label: '小數測試', value: 1.5, classId: 'legacy-a', isRedemption: false
+  }));
+});
+
+test('reward_cards 與 card_image_library 權限正確', async () => {
+  const owner = teacherDb('teacher-a');
+  await assertSucceeds(setDoc(doc(owner, path('reward_cards', 'class-a')), {
+    classId: 'class-a',
+    cards: [{ id: 'class_applause', name: '全班讚賞卡', weight: 1 }],
+  }));
+  await assertSucceeds(getDoc(doc(owner, path('reward_cards', 'class-a'))));
+
+  const student = studentDb('student-a');
+  await assertFails(getDoc(doc(student, path('reward_cards', 'class-a'))));
+  await assertFails(getDocs(collection(student, path('reward_cards'))));
+  await assertFails(setDoc(doc(student, path('reward_cards', 'class-a')), {
+    classId: 'class-a',
+    cards: [{ id: 'hack', name: '偽造卡', weight: 1 }],
+  }));
+
+  const admin = primaryAdminDb();
+  await assertSucceeds(setDoc(doc(admin, path('card_image_library', 'github')), {
+    images: [{ id: 'custom.png', file: 'custom.png', name: '自訂圖' }],
+    updatedAt: serverTimestamp(),
+  }));
+  await assertSucceeds(getDoc(doc(owner, path('card_image_library', 'github'))));
+  await assertFails(setDoc(doc(owner, path('card_image_library', 'github')), {
+    images: [],
+    updatedAt: serverTimestamp(),
+  }));
+});
+
+test('主要管理者可駁回申請，但不可重複更新已審核申請', async () => {
+  const applicant = teacherDb('applicant-2');
+  const reqRef = doc(applicant, path('teacher_requests', 'applicant-2'));
+  await assertSucceeds(setDoc(reqRef, {
+    uid: 'applicant-2', email: 'applicant-2@example.test', name: '申請老師2', organization: '測試學校',
+    status: 'pending', createdAt: serverTimestamp()
+  }));
+
+  const admin = primaryAdminDb();
+  const adminReqRef = doc(admin, path('teacher_requests', 'applicant-2'));
+  await assertSucceeds(updateDoc(adminReqRef, {
+    status: 'rejected', reviewedAt: serverTimestamp(), reviewedBy: 'primary-admin'
+  }));
+  await assertFails(updateDoc(adminReqRef, {
+    status: 'approved', reviewedAt: serverTimestamp(), reviewedBy: 'primary-admin'
+  }));
+});

@@ -611,15 +611,22 @@ body {
 }
 .forest-modal button[class*="bg-indigo-600"],
 .forest-modal button[class*="bg-pink-600"],
-.forest-modal button[class*="bg-emerald-600"] {
+.forest-modal button[class*="bg-emerald-600"],
+.forest-score-modal button[class*="bg-indigo-600"],
+.forest-score-modal button[class*="bg-pink-600"],
+.forest-score-modal button[class*="bg-emerald-600"] {
   background: var(--forest-moss) !important;
   color: #fff !important;
 }
 .forest-modal button[class*="bg-pink-600"]:hover,
 .forest-modal button[class*="bg-indigo-600"]:hover,
-.forest-modal button[class*="bg-emerald-600"]:hover {
+.forest-modal button[class*="bg-emerald-600"]:hover,
+.forest-score-modal button[class*="bg-pink-600"]:hover,
+.forest-score-modal button[class*="bg-indigo-600"]:hover,
+.forest-score-modal button[class*="bg-emerald-600"]:hover {
   background: var(--forest-moss-deep) !important;
 }
+.forest-score-modal [class*="text-emerald-"] { color: var(--forest-moss) !important; }
 
 .forest-settings-modal {
   max-width: 46rem;
