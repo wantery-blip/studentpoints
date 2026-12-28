@@ -24,3 +24,4 @@
   - 勿在 `draw-card.html` 使用未跳脫的 `innerHTML` 插入卡片文字，也勿破壞 `studentDrawMode`。
   - 勿覆蓋其他既有主題的素材與樣式；未經確認預覽與檢查結果前勿直接 `commit`/`push`。
   - 勿將 Service Account JSON、`.env` 或任何金鑰提交至 GitHub。
+- 決策紀錄：僅在改架構、換套件、變更判定邏輯或放棄某做法時，在 `docs/decisions.md` 補一行 `日期 | 決策 | 原因`（一般修 bug 不寫）。
