@@ -35,6 +35,114 @@ export const formatClassScore = (value: number) => {
 export const taiwanDateKey = (date = new Date()) =>
   new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' }).format(date);
 
+export type ClassScoreWeekSummary = {
+  weekId: string;
+  shortRange: string;
+  semesterKey: string;
+  total: number;
+};
+
+const DATE_KEY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+const formatUtcDateKey = (ms: number) => {
+  const d = new Date(ms);
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+};
+
+const formatUtcShortDate = (ms: number) => {
+  const d = new Date(ms);
+  return `${String(d.getUTCMonth() + 1).padStart(2, '0')}/${String(d.getUTCDate()).padStart(2, '0')}`;
+};
+
+function parseDateKeyUtc(key: string | undefined): number | null {
+  if (!key) return null;
+  const match = DATE_KEY_PATTERN.exec(key);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const ms = Date.UTC(year, month - 1, day);
+  return formatUtcDateKey(ms) === key ? ms : null;
+}
+
+function getWeekMeta(dateMs: number) {
+  const weekday = new Date(dateMs).getUTCDay(); // 0 = Sun, 1 = Mon, ...
+  const offsetToMonday = weekday === 0 ? -6 : 1 - weekday;
+  const mondayMs = dateMs + offsetToMonday * DAY_MS;
+  const sundayMs = mondayMs + 6 * DAY_MS;
+  const monday = new Date(mondayMs);
+  const year = monday.getUTCFullYear();
+  const month = monday.getUTCMonth() + 1;
+  const semesterKey = month >= 8 ? `${year}-S1` : month === 1 ? `${year - 1}-S1` : `${year - 1}-S2`;
+  return {
+    weekId: formatUtcDateKey(mondayMs),
+    mondayMs,
+    shortRange: `${formatUtcShortDate(mondayMs)}–${formatUtcShortDate(sundayMs)}`,
+    semesterKey
+  };
+}
+
+export function summarizeClassScoreWeeks(
+  batches: Array<{ date?: string; classDelta?: number; reverted?: boolean }>,
+  nowDateKey = taiwanDateKey()
+) {
+  const nowMs = parseDateKeyUtc(nowDateKey) ?? parseDateKeyUtc(taiwanDateKey())!;
+  const thisMeta = getWeekMeta(nowMs);
+  const lastMeta = getWeekMeta(thisMeta.mondayMs - 7 * DAY_MS);
+
+  const buckets = new Map<string, { meta: Omit<ClassScoreWeekSummary, 'total'>; tenths: number }>();
+  const ensureBucket = (meta: Omit<ClassScoreWeekSummary, 'total'>) => {
+    let entry = buckets.get(meta.weekId);
+    if (!entry) {
+      entry = { meta, tenths: 0 };
+      buckets.set(meta.weekId, entry);
+    }
+    return entry;
+  };
+
+  ensureBucket({ weekId: thisMeta.weekId, shortRange: thisMeta.shortRange, semesterKey: thisMeta.semesterKey });
+  ensureBucket({ weekId: lastMeta.weekId, shortRange: lastMeta.shortRange, semesterKey: lastMeta.semesterKey });
+
+  for (const batch of batches) {
+    if (batch.reverted) continue;
+    if (typeof batch.classDelta !== 'number' || !Number.isFinite(batch.classDelta)) continue;
+    const batchMs = parseDateKeyUtc(batch.date);
+    if (batchMs === null) continue;
+    const meta = getWeekMeta(batchMs);
+    if (meta.weekId > thisMeta.weekId) continue;
+    const entry = ensureBucket({ weekId: meta.weekId, shortRange: meta.shortRange, semesterKey: meta.semesterKey });
+    entry.tenths += toTenths(batch.classDelta);
+  }
+
+  const allWeeks: ClassScoreWeekSummary[] = [...buckets.values()]
+    .sort((a, b) => b.meta.weekId.localeCompare(a.meta.weekId))
+    .map(entry => ({ ...entry.meta, total: fromTenths(entry.tenths) }));
+
+  const thisWeek = allWeeks.find(week => week.weekId === thisMeta.weekId)!;
+  const lastWeek = allWeeks.find(week => week.weekId === lastMeta.weekId)!;
+  const recentWeeks = allWeeks.slice(0, 4);
+  const olderWeeks = allWeeks.slice(4);
+
+  const semesterMap = new Map<string, ClassScoreWeekSummary[]>();
+  for (const week of olderWeeks) {
+    const group = semesterMap.get(week.semesterKey);
+    if (group) group.push(week);
+    else semesterMap.set(week.semesterKey, [week]);
+  }
+  const olderWeeksBySemester = [...semesterMap.entries()]
+    .sort((a, b) => b[0].localeCompare(a[0]))
+    .map(([semesterKey, weeks]) => ({ semesterKey, weeks }));
+
+  return {
+    thisWeek,
+    lastWeek,
+    recentWeeks,
+    olderWeeksBySemester,
+    olderWeekCount: olderWeeks.length
+  };
+}
+
 export function parseAbsentSeats(input: string, students: Array<{ id: string; studentNumber?: string | number }>, normalize: (value: unknown) => string) {
   const bySeat = new Map<string, typeof students>();
   for (const student of students) {

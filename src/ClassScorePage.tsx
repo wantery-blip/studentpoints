@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { doc, onSnapshot, setDoc, writeBatch, type Firestore } from 'firebase/firestore';
 import { classScoreRefs, createClassScoreStore } from './classScoreStore';
-import { addScore, formatClassScore, MULTIPLIER_HINT, parseAbsentSeats, parseMultiplier, taiwanDateKey } from './classScoreMath';
+import { addScore, formatClassScore, MULTIPLIER_HINT, parseAbsentSeats, parseMultiplier, summarizeClassScoreWeeks, taiwanDateKey } from './classScoreMath';
 import {
   evaluateAutoSchedule,
   isValidTimeKey,
@@ -55,6 +55,7 @@ export default function ClassScorePage({ db, namespace, classId, students, norma
   const [draft, setDraft] = useState<Omit<RoutineItem, 'id' | 'order'> & { id?: string }>({ ...emptyItem });
   const [multiplierInput, setMultiplierInput] = useState<string>();
   const [autoDraft, setAutoDraft] = useState<AutoDraft>();
+  const [showOlderWeeks, setShowOlderWeeks] = useState(false);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const [error, setError] = useState('');
@@ -74,6 +75,8 @@ export default function ClassScorePage({ db, namespace, classId, students, norma
     setAbsenceInput(undefined);
     setIgnoreAbsences(false);
     setAutoDraft(undefined);
+    setShowOlderWeeks(false);
+    setBatches([]);
     const seen = new Set<string>();
     const mark = (key: string) => { seen.add(key); setReady(seen.size); };
     const fail = (failure: Error) => setLoadError(failure.message);
@@ -124,6 +127,7 @@ export default function ClassScorePage({ db, namespace, classId, students, norma
   const today = templates.filter(item => item.enabled && (item.scope === 'daily' || item.effectiveDate === date));
   const completed = today.filter(item => progress.get(item.id)?.committed).length;
   const todayDelta = [...progress.values()].reduce((sum, row) => sum + row.committedDelta + row.adjustmentDelta, 0);
+  const weeklySummary = useMemo(() => summarizeClassScoreWeeks(batches, date), [batches, date]);
   const selection = today.filter(item => !progress.get(item.id)?.committed && (chosen[item.id] ?? item.defaultSelected));
   const itemDelta = (item: RoutineItem) => Number(overrides[item.id] ?? item.defaultDelta);
   const eligible = roster.filter(student => ignoreAbsences || !savedAbsences.has(student.id)).length;
@@ -326,7 +330,68 @@ export default function ClassScorePage({ db, namespace, classId, students, norma
             <a className={button} target="_blank" rel="noopener" href={`?view=class-board&classId=${encodeURIComponent(classId)}`}>開啟投影頁</a>
           </div>
         </div>
-        <p className="mt-3 text-sm">今日異動 {signed(todayDelta)} ・ 固定進度 {completed}/{today.length} ・ 倍率 N {multiplier}{savedAutoSchedule.enabled ? ` ・ 自動 ${savedAutoSchedule.time}${savedAutoSchedule.paused ? '（已暫停）' : ''}` : ''}</p>
+        <div className="mt-4 grid grid-cols-3 gap-2 sm:gap-3">
+          <div className="rounded-xl border border-[var(--forest-line)] p-2.5 sm:p-3" style={{ backgroundColor: 'color-mix(in srgb, var(--forest-sage-pale) 65%, transparent)' }}>
+            <p className="text-xs font-bold opacity-80">今日異動</p>
+            <p className="mt-1 text-xl font-black tabular-nums sm:text-2xl">{ready === 5 ? signed(todayDelta) : '…'}</p>
+          </div>
+          <div className="rounded-xl border border-[var(--forest-line)] p-2.5 sm:p-3" style={{ backgroundColor: 'color-mix(in srgb, var(--forest-sage-pale) 65%, transparent)' }}>
+            <p className="text-xs font-bold opacity-80">本週累積</p>
+            <p className="text-[11px] tabular-nums opacity-80">{weeklySummary.thisWeek.shortRange}</p>
+            <p className="mt-0.5 text-xl font-black tabular-nums sm:text-2xl">{ready === 5 ? signed(weeklySummary.thisWeek.total) : '…'}</p>
+          </div>
+          <div className="rounded-xl border border-[var(--forest-line)] p-2.5 sm:p-3" style={{ backgroundColor: 'color-mix(in srgb, var(--forest-sage-pale) 65%, transparent)' }}>
+            <p className="text-xs font-bold opacity-80">上週累積</p>
+            <p className="text-[11px] tabular-nums opacity-80">{weeklySummary.lastWeek.shortRange}</p>
+            <p className="mt-0.5 text-xl font-black tabular-nums sm:text-2xl">{ready === 5 ? signed(weeklySummary.lastWeek.total) : '…'}</p>
+          </div>
+        </div>
+        <p className="mt-3 text-sm">固定進度 {completed}/{today.length} ・ 倍率 N {multiplier}{savedAutoSchedule.enabled ? ` ・ 自動 ${savedAutoSchedule.time}${savedAutoSchedule.paused ? '（已暫停）' : ''}` : ''}</p>
+        <details className="group mt-3 rounded-xl border border-[var(--forest-line)]" style={{ backgroundColor: 'color-mix(in srgb, var(--forest-sage-pale) 45%, transparent)' }}>
+          <summary className="flex cursor-pointer list-none items-center gap-1.5 px-3 py-2 text-sm font-bold [&::-webkit-details-marker]:hidden">
+            <span className="inline-block transition-transform group-open:rotate-90" aria-hidden="true">▸</span>
+            <span>查看各週累積紀錄{ready === 5 ? `（最近 ${weeklySummary.recentWeeks.length} 週）` : ''}</span>
+          </summary>
+          <div className="space-y-2 border-t border-[var(--forest-line)] px-3 py-2.5 text-sm">
+            {ready !== 5 ? <p className="opacity-80">載入中…</p> : <>
+              <ul className="divide-y divide-[var(--forest-line)]">
+                {weeklySummary.recentWeeks.map(week => {
+                  const tag = week.weekId === weeklySummary.thisWeek.weekId ? '（本週）' : week.weekId === weeklySummary.lastWeek.weekId ? '（上週）' : '';
+                  return <li key={week.weekId} className="flex items-center justify-between py-1.5">
+                    <span className="tabular-nums">{week.shortRange}{tag}</span>
+                    <span className="font-bold tabular-nums">{signed(week.total)}</span>
+                  </li>;
+                })}
+              </ul>
+              {weeklySummary.olderWeekCount > 0 && <div className="pt-1">
+                <button type="button" className={button + ' w-full text-center'} onClick={() => setShowOlderWeeks(prev => !prev)}>
+                  {showOlderWeeks ? '收合更早週次' : `查看更多歷史週次（依學期，共 ${weeklySummary.olderWeekCount} 週）`}
+                </button>
+                {showOlderWeeks && <div className="mt-2 space-y-2">
+                  {weeklySummary.olderWeeksBySemester.map(group => (
+                    <details key={group.semesterKey} className="group/sem rounded-lg border border-[var(--forest-line)] bg-white/50">
+                      <summary className="flex cursor-pointer list-none items-center justify-between px-3 py-1.5 text-xs font-bold [&::-webkit-details-marker]:hidden">
+                        <span className="flex items-center gap-1.5">
+                          <span className="inline-block transition-transform group-open/sem:rotate-90" aria-hidden="true">▸</span>
+                          <span>{group.semesterKey} 學期</span>
+                        </span>
+                        <span className="opacity-75">共 {group.weeks.length} 週</span>
+                      </summary>
+                      <ul className="divide-y divide-[var(--forest-line)] border-t border-[var(--forest-line)] px-3">
+                        {group.weeks.map(week => (
+                          <li key={week.weekId} className="flex items-center justify-between py-1.5 text-xs">
+                            <span className="tabular-nums">{week.shortRange}</span>
+                            <span className="font-bold tabular-nums">{signed(week.total)}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  ))}
+                </div>}
+              </div>}
+            </>}
+          </div>
+        </details>
       </section>
       <section className={card}>
         <h2 className="mb-3 text-lg font-bold">今日打卡項目</h2>
