@@ -60,18 +60,28 @@ test('全班各週累積統計：跨年、小數加減、復原排除、未來�
 
   const summary = summarizeClassScoreWeeks(batches, '2026-12-31');
 
-  assert.deepEqual(summary.thisWeek, {
-    weekId: '2026-12-28',
-    shortRange: '12/28–01/03',
-    semesterKey: '2026-S1',
-    total: 13
-  });
-  assert.deepEqual(summary.lastWeek, {
-    weekId: '2026-12-21',
-    shortRange: '12/21–12/27',
-    semesterKey: '2026-S1',
-    total: 4
-  });
+  assert.equal(summary.thisWeek.weekId, '2026-12-28');
+  assert.equal(summary.thisWeek.shortRange, '12/28–01/03');
+  assert.equal(summary.thisWeek.semesterKey, '2026-S1');
+  assert.equal(summary.thisWeek.total, 13);
+  assert.equal(summary.thisWeek.revertedCount, 1);
+  assert.deepEqual(summary.thisWeek.batches.map(b => [b.date, b.classDelta]), [
+    ['2027-01-03', 0.8],
+    ['2026-12-31', 2.3],
+    ['2026-12-31', -0.1],
+    ['2026-12-28', 10]
+  ]);
+
+  assert.equal(summary.lastWeek.weekId, '2026-12-21');
+  assert.equal(summary.lastWeek.shortRange, '12/21–12/27');
+  assert.equal(summary.lastWeek.semesterKey, '2026-S1');
+  assert.equal(summary.lastWeek.total, 4);
+  assert.equal(summary.lastWeek.revertedCount, 0);
+  assert.deepEqual(summary.lastWeek.batches.map(b => [b.date, b.classDelta]), [
+    ['2026-12-27', -1.5],
+    ['2026-12-21', 5.5]
+  ]);
+
   assert.equal(summary.recentWeeks.length, 4);
   assert.deepEqual(summary.recentWeeks.map(w => w.weekId), [
     '2026-12-28',
@@ -80,20 +90,23 @@ test('全班各週累積統計：跨年、小數加減、復原排除、未來�
     '2026-12-07'
   ]);
   assert.equal(summary.olderWeekCount, 4);
-  assert.deepEqual(summary.olderWeeksBySemester, [
+  assert.deepEqual(summary.olderWeeksBySemester.map(g => ({
+    semesterKey: g.semesterKey,
+    weeks: g.weeks.map(w => ({ weekId: w.weekId, shortRange: w.shortRange, semesterKey: w.semesterKey, total: w.total, count: w.batches.length }))
+  })), [
     {
       semesterKey: '2026-S1',
-      weeks: [{ weekId: '2026-08-03', shortRange: '08/03–08/09', semesterKey: '2026-S1', total: 12 }]
+      weeks: [{ weekId: '2026-08-03', shortRange: '08/03–08/09', semesterKey: '2026-S1', total: 12, count: 1 }]
     },
     {
       semesterKey: '2025-S2',
-      weeks: [{ weekId: '2026-07-27', shortRange: '07/27–08/02', semesterKey: '2025-S2', total: 8 }]
+      weeks: [{ weekId: '2026-07-27', shortRange: '07/27–08/02', semesterKey: '2025-S2', total: 8, count: 1 }]
     },
     {
       semesterKey: '2025-S1',
       weeks: [
-        { weekId: '2026-01-26', shortRange: '01/26–02/01', semesterKey: '2025-S1', total: 3 },
-        { weekId: '2026-01-12', shortRange: '01/12–01/18', semesterKey: '2025-S1', total: 6 }
+        { weekId: '2026-01-26', shortRange: '01/26–02/01', semesterKey: '2025-S1', total: 3, count: 1 },
+        { weekId: '2026-01-12', shortRange: '01/12–01/18', semesterKey: '2025-S1', total: 6, count: 1 }
       ]
     }
   ]);
@@ -105,4 +118,29 @@ test('全班各週累積統計：跨年、小數加減、復原排除、未來�
   assert.equal(empty.recentWeeks.length, 2);
   assert.equal(empty.olderWeekCount, 0);
   assert.deepEqual(empty.olderWeeksBySemester, []);
+});
+
+test('週次明細確定性：純復原舊週不佔名額且亂序輸入排序一致', () => {
+  const unordered = [
+    { date: '2026-12-28', classDelta: 1, time: 100 },
+    { date: '2026-12-31', classDelta: 2, time: 200 },
+    { date: '2026-12-31', classDelta: 3, time: 500 },
+    // 只有已復原紀錄的舊歷史週（不應生出 0 分週）
+    { date: '2026-11-30', classDelta: 50, reverted: true }
+  ];
+  const reversed = [...unordered].reverse();
+  const s1 = summarizeClassScoreWeeks(unordered, '2026-12-31');
+  const s2 = summarizeClassScoreWeeks(reversed, '2026-12-31');
+
+  assert.equal(s1.recentWeeks.length, 2); // 僅有本週與上週
+  assert.equal(s1.olderWeekCount, 0);
+  assert.deepEqual(
+    s1.thisWeek.batches.map(b => [b.date, b.time, b.classDelta]),
+    [
+      ['2026-12-31', 500, 3],
+      ['2026-12-31', 200, 2],
+      ['2026-12-28', 100, 1]
+    ]
+  );
+  assert.deepEqual(s1.thisWeek.batches, s2.thisWeek.batches);
 });

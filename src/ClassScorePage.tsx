@@ -318,6 +318,41 @@ export default function ClassScorePage({ db, namespace, classId, students, norma
       });
     });
   };
+  const renderWeekDetails = (
+    week: (typeof weeklySummary.recentWeeks)[number],
+    tag = '',
+    compact = false
+  ) => (
+    <details key={`${classId}-${week.weekId}`} className="group/week">
+      <summary className={`flex cursor-pointer list-none items-center justify-between gap-2 [&::-webkit-details-marker]:hidden ${compact ? 'py-1.5 text-xs' : 'py-2'}`}>
+        <span className="flex items-center gap-1.5 tabular-nums">
+          <span className="inline-block text-xs transition-transform group-open/week:rotate-90" aria-hidden="true">▸</span>
+          <span>{week.shortRange}{tag}</span>
+          <span className={compact ? 'opacity-80' : 'text-xs opacity-80'}>{week.batches.length} 筆</span>
+        </span>
+        <span className="font-bold tabular-nums">{signed(week.total)}</span>
+      </summary>
+      <div className={`mb-2 space-y-1.5 rounded-lg border border-[var(--forest-line)] px-2.5 py-2 text-xs ${compact ? 'bg-white/70' : 'bg-white/60'}`}>
+        {week.batches.length === 0 ? <p className="opacity-80">本週尚無有效入帳紀錄</p> : week.batches.map(batch => {
+          const kindLabel = batch.id.startsWith('auto_') ? '自動打卡' : batch.kind === 'routine_commit' ? '打卡入帳' : '臨時加減';
+          const timeLabel = batch.time
+            ? new Date(batch.time).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
+            : batch.date;
+          const detailText = batch.routineItems?.length
+            ? batch.routineItems.map(item => `${item.title} ${signed(item.delta)}`).join('、')
+            : '全班異動';
+          return <div key={batch.id} className="flex items-start justify-between gap-2 border-b border-[var(--forest-line)] pb-1.5 last:border-b-0 last:pb-0">
+            <div className="min-w-0">
+              <p className="tabular-nums opacity-80">{timeLabel} ・ {kindLabel}</p>
+              <p className="mt-0.5 break-words font-medium">{detailText}</p>
+            </div>
+            <span className="shrink-0 font-bold tabular-nums">{signed(batch.classDelta)}</span>
+          </div>;
+        })}
+        {week.revertedCount > 0 && <p className="pt-1 text-[11px] opacity-80">另有 {week.revertedCount} 筆已復原紀錄未計入總分。</p>}
+      </div>
+    </details>
+  );
   return <div className="class-score-page grid gap-4 lg:grid-cols-12">
     {loadError && <p role="alert" className="class-score-alert rounded-xl border px-4 py-3 text-sm font-bold lg:col-span-12">無法載入全班資料。{loadError}</p>}
     {error && tab === null && <p role="alert" className="class-score-alert rounded-xl border px-4 py-3 text-sm font-bold lg:col-span-12">{error}</p>}
@@ -354,15 +389,12 @@ export default function ClassScorePage({ db, namespace, classId, students, norma
           </summary>
           <div className="space-y-2 border-t border-[var(--forest-line)] px-3 py-2.5 text-sm">
             {ready !== 5 ? <p className="opacity-80">載入中…</p> : <>
-              <ul className="divide-y divide-[var(--forest-line)]">
+              <div className="divide-y divide-[var(--forest-line)]">
                 {weeklySummary.recentWeeks.map(week => {
                   const tag = week.weekId === weeklySummary.thisWeek.weekId ? '（本週）' : week.weekId === weeklySummary.lastWeek.weekId ? '（上週）' : '';
-                  return <li key={week.weekId} className="flex items-center justify-between py-1.5">
-                    <span className="tabular-nums">{week.shortRange}{tag}</span>
-                    <span className="font-bold tabular-nums">{signed(week.total)}</span>
-                  </li>;
+                  return renderWeekDetails(week, tag, false);
                 })}
-              </ul>
+              </div>
               {weeklySummary.olderWeekCount > 0 && <div className="pt-1">
                 <button type="button" className={button + ' w-full text-center'} onClick={() => setShowOlderWeeks(prev => !prev)}>
                   {showOlderWeeks ? '收合更早週次' : `查看更多歷史週次（依學期，共 ${weeklySummary.olderWeekCount} 週）`}
@@ -375,16 +407,11 @@ export default function ClassScorePage({ db, namespace, classId, students, norma
                           <span className="inline-block transition-transform group-open/sem:rotate-90" aria-hidden="true">▸</span>
                           <span>{group.semesterKey} 學期</span>
                         </span>
-                        <span className="opacity-75">共 {group.weeks.length} 週</span>
+                        <span className="opacity-80">共 {group.weeks.length} 週</span>
                       </summary>
-                      <ul className="divide-y divide-[var(--forest-line)] border-t border-[var(--forest-line)] px-3">
-                        {group.weeks.map(week => (
-                          <li key={week.weekId} className="flex items-center justify-between py-1.5 text-xs">
-                            <span className="tabular-nums">{week.shortRange}</span>
-                            <span className="font-bold tabular-nums">{signed(week.total)}</span>
-                          </li>
-                        ))}
-                      </ul>
+                      <div className="divide-y divide-[var(--forest-line)] border-t border-[var(--forest-line)] px-3">
+                        {group.weeks.map(week => renderWeekDetails(week, '', true))}
+                      </div>
                     </details>
                   ))}
                 </div>}

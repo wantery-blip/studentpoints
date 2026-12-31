@@ -35,11 +35,13 @@ export const formatClassScore = (value: number) => {
 export const taiwanDateKey = (date = new Date()) =>
   new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' }).format(date);
 
-export type ClassScoreWeekSummary = {
+export type ClassScoreWeekSummary<T = { date?: string; classDelta?: number; reverted?: boolean }> = {
   weekId: string;
   shortRange: string;
   semesterKey: string;
   total: number;
+  batches: T[];
+  revertedCount: number;
 };
 
 const DATE_KEY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -83,19 +85,21 @@ function getWeekMeta(dateMs: number) {
   };
 }
 
-export function summarizeClassScoreWeeks(
-  batches: Array<{ date?: string; classDelta?: number; reverted?: boolean }>,
+export function summarizeClassScoreWeeks<T extends { date?: string; classDelta?: number; reverted?: boolean; time?: number }>(
+  batches: T[],
   nowDateKey = taiwanDateKey()
 ) {
   const nowMs = parseDateKeyUtc(nowDateKey) ?? parseDateKeyUtc(taiwanDateKey())!;
   const thisMeta = getWeekMeta(nowMs);
   const lastMeta = getWeekMeta(thisMeta.mondayMs - 7 * DAY_MS);
 
-  const buckets = new Map<string, { meta: Omit<ClassScoreWeekSummary, 'total'>; tenths: number }>();
-  const ensureBucket = (meta: Omit<ClassScoreWeekSummary, 'total'>) => {
+  type BucketMeta = { weekId: string; shortRange: string; semesterKey: string };
+  const buckets = new Map<string, { meta: BucketMeta; tenths: number; batches: T[] }>();
+  const revertedByWeek = new Map<string, number>();
+  const ensureBucket = (meta: BucketMeta) => {
     let entry = buckets.get(meta.weekId);
     if (!entry) {
-      entry = { meta, tenths: 0 };
+      entry = { meta, tenths: 0, batches: [] };
       buckets.set(meta.weekId, entry);
     }
     return entry;
@@ -105,26 +109,45 @@ export function summarizeClassScoreWeeks(
   ensureBucket({ weekId: lastMeta.weekId, shortRange: lastMeta.shortRange, semesterKey: lastMeta.semesterKey });
 
   for (const batch of batches) {
-    if (batch.reverted) continue;
     if (typeof batch.classDelta !== 'number' || !Number.isFinite(batch.classDelta)) continue;
     const batchMs = parseDateKeyUtc(batch.date);
     if (batchMs === null) continue;
     const meta = getWeekMeta(batchMs);
     if (meta.weekId > thisMeta.weekId) continue;
+    if (batch.reverted) {
+      revertedByWeek.set(meta.weekId, (revertedByWeek.get(meta.weekId) ?? 0) + 1);
+      continue;
+    }
     const entry = ensureBucket({ weekId: meta.weekId, shortRange: meta.shortRange, semesterKey: meta.semesterKey });
     entry.tenths += toTenths(batch.classDelta);
+    entry.batches.push(batch);
   }
 
-  const allWeeks: ClassScoreWeekSummary[] = [...buckets.values()]
+  const sortWeekBatches = (list: T[]) =>
+    [...list].sort((a, b) => {
+      const dateDiff = (b.date || '').localeCompare(a.date || '');
+      if (dateDiff !== 0) return dateDiff;
+      const aTime = typeof a.time === 'number' && Number.isFinite(a.time) ? a.time : null;
+      const bTime = typeof b.time === 'number' && Number.isFinite(b.time) ? b.time : null;
+      if (aTime !== null && bTime !== null && bTime !== aTime) return bTime - aTime;
+      return 0;
+    });
+
+  const allWeeks: Array<ClassScoreWeekSummary<T>> = [...buckets.values()]
     .sort((a, b) => b.meta.weekId.localeCompare(a.meta.weekId))
-    .map(entry => ({ ...entry.meta, total: fromTenths(entry.tenths) }));
+    .map(entry => ({
+      ...entry.meta,
+      total: fromTenths(entry.tenths),
+      batches: sortWeekBatches(entry.batches),
+      revertedCount: revertedByWeek.get(entry.meta.weekId) ?? 0
+    }));
 
   const thisWeek = allWeeks.find(week => week.weekId === thisMeta.weekId)!;
   const lastWeek = allWeeks.find(week => week.weekId === lastMeta.weekId)!;
   const recentWeeks = allWeeks.slice(0, 4);
   const olderWeeks = allWeeks.slice(4);
 
-  const semesterMap = new Map<string, ClassScoreWeekSummary[]>();
+  const semesterMap = new Map<string, Array<ClassScoreWeekSummary<T>>>();
   for (const week of olderWeeks) {
     const group = semesterMap.get(week.semesterKey);
     if (group) group.push(week);
